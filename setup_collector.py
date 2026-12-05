@@ -118,7 +118,7 @@ class CollectorWindow:
         self.project_dir = Path(project_dir)
         self.asset_dir = BUNDLE if FROZEN else self.project_dir
         self.config_path = config_path or settings_directory() / 'collector-settings.json'
-        self.log_path = self.config_path.parent / 'collector.log'
+        self.log_path = self.project_dir / 'collector.log'
         self.process = None
         self.log = None
         self.ready = False
@@ -346,7 +346,7 @@ class CollectorWindow:
 
 
 def report_startup_error(error, error_trace=None):
-    log_path = settings_directory() / 'collector-startup.log'
+    log_path = ROOT / 'collector-startup.log'
     details = error_trace or traceback.format_exc()
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -369,8 +369,7 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == '--run-server':
         # Windowed Windows bundles have no standard streams. HTTP request logging needs stderr.
         if sys.stdout is None or sys.stderr is None:
-            directory = settings_directory()
-            directory.mkdir(parents=True, exist_ok=True)
+            directory = ROOT
             output = (directory / 'collector.log').open('a', encoding='utf-8', buffering=1)
             sys.stdout = output
             sys.stderr = output

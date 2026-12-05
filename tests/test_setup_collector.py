@@ -106,6 +106,8 @@ class WindowFlowTests(unittest.TestCase):
         self.open_browser.assert_called_once_with(f'http://127.0.0.1:{port}')
         self.assertEqual(self.show_error.call_count, 0)
         self.assertTrue(self.config.exists())
+        self.assertEqual(self.app.log_path, self.project / "collector.log")
+        self.assertFalse((self.config.parent / "collector.log").exists())
         self.assertTrue((self.project / 'devices.sqlite3').exists())
         opener = build_opener(ProxyHandler({}))
         request = Request(f'http://127.0.0.1:{port}/api/devices', headers={

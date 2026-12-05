@@ -177,7 +177,7 @@ func enrich(record *sample, hardware inventory) {
 		Architecture: runtime.GOARCH, CPUModel: hardware.CPUModel, Cores: hardware.Cores, Threads: runtime.NumCPU(),
 		CPUMHz: hardware.CPUMHz, MemoryTotal: memory.TotalPhysical, MemoryUsed: memory.TotalPhysical - memory.AvailablePhysical,
 		Uptime: float64(uptime) / 1000, BootTime: record.SampledAt - float64(uptime)/1000,
-		GPUs: hardware.GPUs, AgentVersion: "0.3.0", Disks: []diskDetails{}, Networks: []networkDetails{},
+		GPUs: hardware.GPUs, AgentVersion: "0.3.1", Disks: []diskDetails{}, Networks: []networkDetails{},
 	}
 	if record.Details.GPUs == nil {
 		record.Details.GPUs = []string{}

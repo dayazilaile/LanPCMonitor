@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -267,8 +268,25 @@ func collectAndUpload(ctx context.Context, c config, dataDir string, status func
 	}
 }
 
+var agentLogger *log.Logger
+
 func main() {
+	executable, err := os.Executable()
+	if err != nil {
+		showError(err.Error())
+		os.Exit(1)
+	}
+	path := filepath.Join(filepath.Dir(executable), "agent.log")
+	output, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		showError("无法在软件根目录写入日志，请检查目录权限。\n" + path + "\n" + err.Error())
+		os.Exit(1)
+	}
+	defer output.Close()
+	agentLogger = log.New(output, "", log.LstdFlags)
+	agentLogger.Print("LanPCMonitor agent started")
 	if err := runApplication(); err != nil {
+		agentLogger.Print(err)
 		showError(err.Error())
 		os.Exit(1)
 	}

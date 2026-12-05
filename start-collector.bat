@@ -6,10 +6,8 @@ if exist "%~dp0LanPCMonitor-Collector.exe" (
   start "" "%~dp0LanPCMonitor-Collector.exe"
   exit /b 0
 )
-set "log_directory=%LOCALAPPDATA%\LanPCMonitor"
-if not defined LOCALAPPDATA set "log_directory=%TEMP%\LanPCMonitor"
-if not exist "%log_directory%" mkdir "%log_directory%"
-set "LANMONITOR_STARTUP_LOG=%log_directory%\collector-launcher.log"
+set "log_directory=%~dp0"
+set "LANMONITOR_STARTUP_LOG=%~dp0collector-launcher.log"
 >"%LANMONITOR_STARTUP_LOG%" echo LanPCMonitor collector launcher diagnostics
 if errorlevel 1 goto log_error
 if not exist "setup_collector.py" goto missing_files

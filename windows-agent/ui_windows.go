@@ -101,6 +101,9 @@ func setText(window uintptr, text string) {
 	user32.NewProc("SetWindowTextW").Call(window, uintptr(unsafe.Pointer(wide(text))))
 }
 func (a *agentWindow) postStatus(text string) {
+	if agentLogger != nil {
+		agentLogger.Print(text)
+	}
 	a.statusMutex.Lock()
 	a.statusText = text
 	a.statusMutex.Unlock()

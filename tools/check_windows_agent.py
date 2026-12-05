@@ -35,6 +35,8 @@ def main():
         (data / "config.json").write_text(json.dumps({
             "Server": f"http://127.0.0.1:{port}", "Token": token, "ID": "windows-ci", "Name": "Windows CI"
         }))
+        assert (executable.parent / "agent.log").is_file()
+        assert not (data / "agent.log").exists()
         agent = subprocess.Popen([str(executable), "-background", "-data", str(data)])
         server = None
         try:

@@ -18,7 +18,7 @@ import setup_collector as launcher
 class StartupTests(unittest.TestCase):
     def test_initialization_failure_is_logged_and_explained(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(launcher, 'settings_directory', return_value=Path(directory)), \
+            with patch.object(launcher, 'ROOT', Path(directory)), \
                  patch.object(launcher.sys, 'platform', 'linux'), \
                  patch.object(launcher.sys, 'stderr', new_callable=io.StringIO) as stderr:
                 try:
@@ -29,6 +29,25 @@ class StartupTests(unittest.TestCase):
                 self.assertIn('fixture startup failure', log.read_text(encoding='utf-8'))
                 self.assertIn(str(log), stderr.getvalue())
                 self.assertIn('RuntimeError', stderr.getvalue())
+
+    def test_windowless_server_logs_beside_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = None
+            try:
+                with patch.object(launcher, 'ROOT', root), \
+                     patch.object(launcher, 'settings_directory', side_effect=AssertionError('external log path used')), \
+                     patch.object(launcher.sys, 'argv', ['collector.exe', '--run-server']), \
+                     patch.object(launcher.sys, 'stdout', None), \
+                     patch.object(launcher.sys, 'stderr', None), \
+                     patch.object(launcher.runpy, 'run_path', side_effect=lambda *args, **kwargs: print('fixture service log', flush=True)):
+                    launcher.main()
+                    output = launcher.sys.stdout
+                    self.assertEqual(Path(output.name), root / 'collector.log')
+                self.assertIn('fixture service log', (root / 'collector.log').read_text(encoding='utf-8'))
+            finally:
+                if output is not None:
+                    output.close()
 
     def test_missing_tk_explains_standalone_option(self):
         with patch.object(launcher, 'TK_IMPORT_ERROR', ImportError('fixture missing Tk')), \

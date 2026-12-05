@@ -41,12 +41,12 @@ def main():
 默认端口为 3000，其他电脑使用看板电脑的局域网 IP 访问。
 Windows 防火墙提示时允许专用网络通信。
 
-配置和日志位于 %LOCALAPPDATA%\\LanPCMonitor。
+配置位于 %LOCALAPPDATA%\\LanPCMonitor。日志位于 EXE 同目录。
 数据库 devices.sqlite3 位于 EXE 同目录。
 '''
     with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as archive:
         for path in directory.rglob('*'):
-            if path.is_file():
+            if path.is_file() and path.suffix.lower() != ".log":
                 archive.write(path, prefix + '/' + path.relative_to(directory).as_posix())
         archive.writestr(prefix + '/VERSION', version + '\n')
         archive.writestr(prefix + '/使用说明.txt', instructions.encode('utf-8-sig'))

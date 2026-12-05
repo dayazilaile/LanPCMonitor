@@ -28,7 +28,7 @@ def collect_details(state=None):
         "cpu_threads": psutil.cpu_count() or 0, "memory_total": memory.total, "memory_used": memory.total - memory.available,
         "memory_available": memory.available, "cpu_usage": psutil.cpu_percent(percpu=True),
         "uptime_seconds": max(0, time.time() - psutil.boot_time()), "boot_time": psutil.boot_time(),
-        "agent_version": "0.3.0", "disks": [], "networks": [],
+        "agent_version": "0.3.1", "disks": [], "networks": [],
     }
     for partition in psutil.disk_partitions():
         try:

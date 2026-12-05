@@ -10,10 +10,10 @@
 
 需要 Python 3.10 或更新版本。看板使用 SQLite，保存每台设备最近一次上报的数据。启动服务的目录应有数据库文件的写入权限。
 
-## Windows 看板启动（v0.3.0）
+## Windows 看板启动（v0.3.1）
 
-1. 在最新版本页面下载 `LanPCMonitor-Collector-Windows-v0.3.0.zip`，选择“全部解压”。
-2. 进入解压得到的 `LanPCMonitor-Collector-v0.3.0` 文件夹，双击 `LanPCMonitor-Collector.exe`。
+1. 在最新版本页面下载 `LanPCMonitor-Collector-Windows-v0.3.1.zip`，选择“全部解压”。
+2. 进入解压得到的 `LanPCMonitor-Collector-v0.3.1` 文件夹，双击 `LanPCMonitor-Collector.exe`。
 3. 在弹出的设置窗口填写上报令牌、看板密码和端口，点击“保存并启动”。令牌可点击“随机生成”，采集端使用相同令牌。
 4. 服务就绪后自动打开浏览器，使用用户名 `admin` 和设置的看板密码登录。默认端口为 3000。
 
@@ -23,7 +23,7 @@
 
 源码启动方式为双击 `start-collector.bat`，需要含 tkinter 的 Python 3.10 或更新版本。启动器会验证 Python 版本及必要文件，优先打开同目录独立 EXE。源码启动失败会显示错误提示并打开日志，避免错误随窗口关闭而丢失。
 
-日志位于 `%LOCALAPPDATA%\LanPCMonitor`，`collector-launcher.log` 记录源码启动器诊断，`collector-startup.log` 记录窗口初始化异常，`collector.log` 记录服务运行信息。
+控制端日志位于软件根目录（EXE 或源码启动脚本所在目录），`collector-launcher.log` 记录源码启动器诊断，`collector-startup.log` 记录窗口初始化异常，`collector.log` 记录服务运行信息。
 
 ## 启动看板
 
@@ -65,9 +65,9 @@ python agent.py --server http://192.168.1.20:3000 --id office-01 --name "办公�
 
 ## Windows 64 位采集端与安装
 
-先停止旧控制端和采集端，再更新两端到 v0.3.0。旧采集端上报仍能显示基础指标，升级后可查看完整资料。
+先停止旧控制端和采集端，再更新两端到 v0.3.1。旧采集端上报仍能显示基础指标，升级后可查看完整资料。
 
-1. 从最新版本页面下载 `LanPCMonitor-Agent-Windows-v0.3.0.zip` 并完整解压。
+1. 从最新版本页面下载 `LanPCMonitor-Agent-Windows-v0.3.1.zip` 并完整解压。
 2. 双击 `LanPCMonitor.exe`，在设置窗口填入主控地址、相同的上报令牌和设备名称。
 3. 点击“保存并采集”立即运行，或点击“安装并登录自启”将程序复制到当前用户目录并设置自启。
 4. 关闭或最小化窗口会收起到右下角托盘。双击托盘图标可恢复设置，右键可打开控制端网页或退出采集端。
@@ -81,6 +81,12 @@ Windows EXE 每 15 秒采样，先保存到本机队列，再每 5 秒尝试发�
 配置、队列和安装文件位于 `%LOCALAPPDATA%\DeviceMonitor`。安装后在当前用户登录 Windows 时自动启动；退出当前用户后停止。旧版本如果使用了 SYSTEM 开机任务 `DeviceMonitor`，请先由管理员停止并禁用旧任务，再使用新版用户安装。原 `%ProgramFiles%\DeviceMonitor\data` 中的离线队列仍需保留，可由管理员迁移到当前用户数据目录。普通手工运行的旧配置、队列使用相同目录，可继续读取。
 
 停用登录自启可在 Windows“任务管理器 → 启动应用”中禁用 LanPCMonitor，或删除当前用户注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 中的 `LanPCMonitor` 值。右键托盘“退出采集端”结束本次运行。
+
+## 日志位置
+
+控制端在软件根目录保存 `collector.log`、`collector-startup.log` 和 `collector-launcher.log`，分别记录服务运行、窗口初始化异常和源码启动器诊断。Windows 采集端在 `LanPCMonitor.exe` 同目录保存 `agent.log`，记录启动、上传状态和错误。
+
+即使从其他工作目录启动，或通过 `-data` 指定配置与队列目录，采集端日志也保存在 EXE 同目录。安装后，日志位于实际安装的 EXE 同目录。请确保软件根目录允许当前用户写入。
 
 ## 性能趋势与应用占用
 
@@ -96,7 +102,7 @@ Windows EXE 每 15 秒采样，网页约每 5 秒读取一次已上报状态。�
 
 ## 网页远程协助
 
-两端都更新到 v0.3.0 后：
+两端都更新到 v0.3.1 后：
 
 1. 在被控电脑双击托盘图标，点击“暂停 / 修改配置”，勾选“启用网页远程协助（每次由本机确认）”，再保存。
 2. 在主控网页点击电脑名称，点击“网页远程协助”。

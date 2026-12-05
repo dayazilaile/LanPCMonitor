@@ -47,6 +47,8 @@ def main():
                                       headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token})
                     with opener.open(request, timeout=2) as response:
                         assert json.load(response) == {'ok': True}
+                    assert (executable.parent / 'collector.log').is_file()
+                    assert not (Path(directory) / 'collector.log').exists()
                     print('Packaged GUI, DPAPI, server login and reporting passed')
                     return
                 except OSError:
