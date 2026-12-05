@@ -19,6 +19,12 @@
 
 看板默认端口为 3000，其他设备使用看板电脑的局域网 IP 和设置的端口访问。Windows 防火墙提示时允许专用网络通信。
 
+## 启动窗口未出现时（v0.1.2）
+
+请完整解压最新版收集端，双击 `start-collector.bat`。启动器会检查 Python 3.10 及以上版本和必要文件。如果设置窗口打开失败，会保留错误并自动用记事本打开启动日志，路径为 `%LOCALAPPDATA%\LanPCMonitor\collector-startup.log`。缺少 Python 时会提示安装地址，缺少 tkinter 时请修复 Python 并启用 Tcl/Tk。
+
+设置窗口出现后，填写上报令牌和看板密码，点击“保存并启动”。服务验证成功后才会打开网页。此后若服务启动失败，可查看 `%LOCALAPPDATA%\LanPCMonitor\collector.log`。请保持设置窗口开启。
+
 ## 启动看板
 
 在看板电脑进入项目目录。分别设置强随机的上报令牌和看板密码，例如用 `python -c "import secrets; print(secrets.token_urlsafe(32))"` 生成。以下占位符须替换为实际值。
