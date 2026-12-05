@@ -99,14 +99,14 @@ function renderHardware(device) {
         bytes(modules.reduce((sum, module) => sum + (module.capacity || 0), 0)) +
         (d.memory_slots ? ' · 系统报告插槽数 ' + d.memory_slots : '') : '升级采集端并重新采样后，可显示内存条资料。';
     parts('memory-modules', modules, (module, index) => module.slot || '内存条 ' + (index + 1), module => [
-        ['容量', bytes(module.capacity)], ['内存类型', module.type], ['标称速度', module.speed ? module.speed + ' MT/s' : undefined],
+        ['容量', module.capacity ? bytes(module.capacity) : undefined], ['内存类型', module.type], ['标称速度', module.speed ? module.speed + ' MT/s' : undefined],
         ['配置速度', module.configured_speed ? module.configured_speed + ' MT/s' : undefined], ['厂商', module.manufacturer],
         ['型号', module.part_number], ['序列号', module.serial], ['Bank', module.bank],
     ]);
     parts('processors', d.processors || [], (processor, index) => processor.socket || '处理器 ' + (index + 1), processor => [
         ['型号', processor.name], ['核心 / 线程', processor.cores + ' / ' + processor.threads],
-        ['最高标称频率', frequency(processor.max_mhz)], ['L2 缓存', bytes(processor.l2_kb * 1024)],
-        ['L3 缓存', bytes(processor.l3_kb * 1024)],
+        ['最高标称频率', frequency(processor.max_mhz)], ['L2 缓存', processor.l2_kb ? bytes(processor.l2_kb * 1024) : undefined],
+        ['L3 缓存', processor.l3_kb ? bytes(processor.l3_kb * 1024) : undefined],
         ['固件虚拟化', typeof processor.virtualization_enabled === 'boolean' ? (processor.virtualization_enabled ? '已启用' : '未启用') : undefined],
     ]);
     parts('physical-disks', d.physical_disks || [], disk => '磁盘 ' + disk.index + ' · ' + disk.model, disk => [

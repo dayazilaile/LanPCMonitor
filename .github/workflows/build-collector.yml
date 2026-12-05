@@ -44,6 +44,11 @@ jobs:
             Write-Output "::error title=Native agent tests::$message"
             exit $result
           }
+          if (($output -join "`n") -match '--- SKIP: TestRemoteInputOnOwnedWindow') {
+            Write-Output "::notice title=Native keyboard input::Foreground test desktop unavailable, owned-window input test skipped."
+          } else {
+            Write-Output "::notice title=Native keyboard input::Owned-window mouse, keyboard and Unicode input test passed."
+          }
           go build -trimpath -ldflags="-s -w -H windowsgui" -o ../dist/LanPCMonitor.exe .
           exit $LASTEXITCODE
       - name: Verify native agent offline delivery
@@ -89,7 +94,7 @@ jobs:
         run: |
           gh release view $env:RELEASE_TAG *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $env:RELEASE_TAG --verify-tag --title "LanPCMonitor $env:RELEASE_TAG Windows monitor" --notes "Standalone Windows x64 collector with settings window. Extract the complete ZIP, open the versioned folder and run LanPCMonitor-Collector.exe. Keep the _internal folder. Python and tkinter are bundled. Windows unit tests and packaged application checks passed." --latest
+            gh release create $env:RELEASE_TAG --verify-tag --title "LanPCMonitor $env:RELEASE_TAG Windows monitor" --notes "Windows x64 monitor with performance charts, application/process rankings, detailed hardware inventory and consent-based browser desktop assistance. Extract both ZIPs and update the collector and agents. Keep the collector _internal folder. Enable browser assistance on the target agent and approve each session locally. Windows tests and packaged application checks passed." --latest
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           gh release upload $env:RELEASE_TAG "dist/LanPCMonitor-Collector-Windows-$env:RELEASE_TAG.zip" "dist/LanPCMonitor-Agent-Windows-$env:RELEASE_TAG.zip" --clobber

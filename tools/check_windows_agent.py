@@ -59,6 +59,8 @@ def main():
                     details = devices[0]["details"]
                     assert details["memory_total"] > 0
                     assert details["disks"]
+                    assert details["applications"] and details["processes"]
+                    assert details["cpu_usage"]
                     assert details["agent_version"] == (ROOT / "VERSION").read_text().strip()
                     return True
                 except OSError:

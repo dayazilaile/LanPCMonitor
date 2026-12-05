@@ -32,7 +32,7 @@ class Assistance:
     def cleanup(self):
         now = time.monotonic()
         for session_id, session in list(self.sessions.items()):
-            if session["deadline"] < now or now - session["created"] > 1800 or (session["state"] == "active" and now - session["agent_seen"] > 15):
+            if session["deadline"] < now or now - session["created"] > 1800 or (session["state"] == "pending" and now-session["created"] > 60) or (session["state"] == "active" and now - session["agent_seen"] > 15):
                 del self.sessions[session_id]
 
     def agent_authenticated(self, handler, device_id):
