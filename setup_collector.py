@@ -6,16 +6,27 @@ import json
 import os
 from pathlib import Path
 import secrets
+import runpy
 import subprocess
 import sys
 import tempfile
 import time
-import tkinter as tk
-from tkinter import messagebox, ttk
+import traceback
+try:
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+    TK_IMPORT_ERROR = None
+except ImportError as error:
+    tk = None
+    TK_IMPORT_ERROR = error
 from urllib.request import ProxyHandler, Request, build_opener
 import webbrowser
 
-ROOT = Path(__file__).resolve().parent
+FROZEN = getattr(sys, 'frozen', False)
+ROOT = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
+BUNDLE = Path(getattr(sys, '_MEIPASS', ROOT))
+VERSION_PATH = BUNDLE / 'VERSION'
+APP_VERSION = VERSION_PATH.read_text(encoding='utf-8').strip() if VERSION_PATH.is_file() else 'source'
 
 
 class DataBlob(ctypes.Structure):
@@ -102,6 +113,7 @@ class CollectorWindow:
     def __init__(self, root, project_dir=ROOT, config_path=None):
         self.root = root
         self.project_dir = Path(project_dir)
+        self.asset_dir = BUNDLE if FROZEN else self.project_dir
         self.config_path = config_path or settings_directory() / 'collector-settings.json'
         self.log_path = self.config_path.parent / 'collector.log'
         self.process = None
@@ -118,7 +130,7 @@ class CollectorWindow:
         self.port_text = tk.StringVar(value='3000')
         self.visible = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value='填写配置后，点击“保存并启动”。')
-        root.title('LanPCMonitor · 看板设置')
+        root.title(f'LanPCMonitor v{APP_VERSION} · 电脑状态监控')
         root.minsize(570, 410)
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.build_form()
@@ -136,7 +148,7 @@ class CollectorWindow:
         frame = ttk.Frame(self.root, padding=24)
         frame.pack(fill='both', expand=True)
         frame.columnconfigure(1, weight=1)
-        ttk.Label(frame, text='启动电脑状态看板', font=('Microsoft YaHei UI', 17, 'bold')).grid(
+        ttk.Label(frame, text='电脑状态监控 · 看板设置', font=('Microsoft YaHei UI', 17, 'bold')).grid(
             row=0, column=0, columnspan=3, sticky='w', pady=(0, 10))
         ttk.Label(frame, text='设置完成后自动打开浏览器。看板用户名为 admin。').grid(
             row=1, column=0, columnspan=3, sticky='w', pady=(0, 18))
@@ -179,9 +191,9 @@ class CollectorWindow:
             return
         try:
             settings = validate_settings(self.token.get(), self.password.get(), self.port_text.get())
-            if not (self.project_dir / 'server.py').is_file() or not (self.project_dir / 'dashboard.html').is_file():
+            if not (self.asset_dir / 'server.py').is_file() or not (self.asset_dir / 'dashboard.html').is_file():
                 raise ValueError('请把启动脚本放在 server.py 和 dashboard.html 所在的文件夹。')
-            self.page = (self.project_dir / 'dashboard.html').read_bytes()
+            self.page = (self.asset_dir / 'dashboard.html').read_bytes()
             save_settings(self.config_path, settings)
             environment = os.environ.copy()
             environment.update(MONITOR_TOKEN=settings['token'], MONITOR_PASSWORD=settings['password'],
@@ -192,8 +204,12 @@ class CollectorWindow:
             executable = Path(sys.executable)
             if executable.name.lower() == 'pythonw.exe':
                 executable = executable.with_name('python.exe')
+            command = [str(executable), str(self.asset_dir / 'server.py')]
+            if FROZEN:
+                command = [str(executable), '--run-server', '--db', str(self.project_dir / 'devices.sqlite3')]
+            command.extend(['--host', '0.0.0.0', '--port', str(settings['port'])])
             self.process = subprocess.Popen(
-                [str(executable), str(self.project_dir / 'server.py'), '--host', '0.0.0.0', '--port', str(settings['port'])],
+                command,
                 cwd=self.project_dir, env=environment, stdin=subprocess.DEVNULL,
                 stdout=self.log, stderr=subprocess.STDOUT,
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0)
@@ -278,11 +294,62 @@ class CollectorWindow:
             self.root.destroy()
 
 
+def report_startup_error(error, error_trace=None):
+    log_path = settings_directory() / 'collector-startup.log'
+    details = error_trace or traceback.format_exc()
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open('a', encoding='utf-8') as output:
+            output.write('\n--- Collector startup error ---\n' + details + '\n')
+    except OSError:
+        log_path = None
+    message = f'LanPCMonitor v{APP_VERSION} 启动失败\n\n{type(error).__name__}\n{error}'
+    if log_path:
+        message += f'\n\n详细日志\n{log_path}'
+    if sys.platform == 'win32':
+        user32 = ctypes.WinDLL('user32', use_last_error=True)
+        user32.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
+        user32.MessageBoxW(None, message, 'LanPCMonitor 启动错误', 0x10)
+    else:
+        print(message, file=sys.stderr)
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == '--run-server':
+        # Windowed Windows bundles have no standard streams. HTTP request logging needs stderr.
+        if sys.stdout is None or sys.stderr is None:
+            directory = settings_directory()
+            directory.mkdir(parents=True, exist_ok=True)
+            output = (directory / 'collector.log').open('a', encoding='utf-8', buffering=1)
+            sys.stdout = output
+            sys.stderr = output
+        sys.argv = [str(BUNDLE / 'server.py'), *sys.argv[2:]]
+        runpy.run_path(str(BUNDLE / 'server.py'), run_name='__main__')
+        return
+    if TK_IMPORT_ERROR is not None:
+        raise RuntimeError('当前 Python 缺少 tkinter 窗口组件。请使用包含运行环境的独立版收集端。') from TK_IMPORT_ERROR
     root = tk.Tk()
+    root.report_callback_exception = lambda kind, error, tb: report_startup_error(
+        error, ''.join(traceback.format_exception(kind, error, tb)))
+    if len(sys.argv) > 1 and sys.argv[1] == '--check-startup':
+        root.withdraw()
+        root.update()
+        data = b'collector-packaging-check'
+        if crypt_bytes(crypt_bytes(data), decrypt=True) != data:
+            raise RuntimeError('Windows encryption self-test failed')
+        root.destroy()
+        return
     CollectorWindow(root)
     root.mainloop()
 
 
 if __name__ == '__main__':
-    main()
+    server_mode = len(sys.argv) > 1 and sys.argv[1] == '--run-server'
+    try:
+        main()
+    except Exception as error:
+        if server_mode:
+            traceback.print_exc()
+        else:
+            report_startup_error(error)
+        sys.exit(1)

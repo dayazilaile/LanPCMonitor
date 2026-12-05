@@ -1,3 +1,6 @@
 __pycache__/
 .venv/
 *.sqlite3*
+build/
+dist/
+*.spec

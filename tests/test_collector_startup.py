@@ -1,0 +1,67 @@
+import base64
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+from urllib.request import ProxyHandler, Request, build_opener
+
+import setup_collector as launcher
+
+
+class StartupTests(unittest.TestCase):
+    def test_initialization_failure_is_logged_and_explained(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(launcher, 'settings_directory', return_value=Path(directory)), \
+                 patch.object(launcher.sys, 'platform', 'linux'), \
+                 patch.object(launcher.sys, 'stderr', new_callable=io.StringIO) as stderr:
+                try:
+                    raise RuntimeError('fixture startup failure')
+                except RuntimeError as error:
+                    launcher.report_startup_error(error)
+                log = Path(directory) / 'collector-startup.log'
+                self.assertIn('fixture startup failure', log.read_text())
+                self.assertIn(str(log), stderr.getvalue())
+                self.assertIn('RuntimeError', stderr.getvalue())
+
+    def test_missing_tk_explains_standalone_option(self):
+        with patch.object(launcher, 'TK_IMPORT_ERROR', ImportError('fixture missing Tk')), \
+             patch.object(launcher.sys, 'argv', ['setup_collector.py']):
+            with self.assertRaisesRegex(RuntimeError, 'tkinter'):
+                launcher.main()
+
+    def test_server_entry_mode_authenticates_without_opening_gui(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with socket.socket() as candidate:
+                candidate.bind(('127.0.0.1', 0))
+                port = candidate.getsockname()[1]
+            environment = {**os.environ, 'MONITOR_TOKEN': 'fixture-startup-token',
+                           'MONITOR_PASSWORD': 'fixture-startup-password'}
+            server = subprocess.Popen([sys.executable, str(launcher.ROOT / 'setup_collector.py'), '--run-server',
+                                       '--host', '127.0.0.1', '--port', str(port),
+                                       '--db', str(Path(directory) / 'fixture.sqlite3')],
+                                      env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            opener = build_opener(ProxyHandler({}))
+            auth = 'Basic ' + base64.b64encode(b'admin:fixture-startup-password').decode()
+            try:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    self.assertIsNone(server.poll())
+                    try:
+                        request = Request(f'http://127.0.0.1:{port}/api/devices', headers={'Authorization': auth})
+                        with opener.open(request, timeout=1) as response:
+                            self.assertEqual(json.load(response), {'devices': []})
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+                else:
+                    self.fail('server entry did not become ready')
+            finally:
+                server.terminate()
+                server.wait(timeout=5)

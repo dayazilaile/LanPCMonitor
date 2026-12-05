@@ -1,0 +1,44 @@
+name: Build Windows collector
+on:
+  push:
+    tags:
+      - 'v0.1.*'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: 'x64'
+      - name: Run Windows tests
+        run: python -m unittest discover -s tests -v
+      - name: Install packaging tools
+        run: python -m pip install pyinstaller==6.16.0
+      - name: Build standalone collector
+        run: python -m PyInstaller --noconfirm --clean --onedir --windowed --name LanPCMonitor-Collector --add-data "server.py;." --add-data "dashboard.html;." --add-data "VERSION;." setup_collector.py
+      - name: Validate packaged application
+        run: python tools/check_windows_bundle.py dist/LanPCMonitor-Collector/LanPCMonitor-Collector.exe
+      - name: Prepare versioned portable ZIP
+        run: python tools/package_collector.py --windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LanPCMonitor-Collector-Windows
+          path: dist/LanPCMonitor-Collector-Windows-v*.zip
+      - name: Publish tag build
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release view $env:RELEASE_TAG *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:RELEASE_TAG --verify-tag --title "LanPCMonitor $env:RELEASE_TAG Windows collector" --notes "Standalone Windows x64 collector with settings window. Extract the complete ZIP, open the versioned folder and run LanPCMonitor-Collector.exe. Keep the _internal folder. Python and tkinter are bundled. Windows unit tests and packaged application checks passed." --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload $env:RELEASE_TAG "dist/LanPCMonitor-Collector-Windows-$env:RELEASE_TAG.zip" --clobber
