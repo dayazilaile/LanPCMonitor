@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -25,12 +27,14 @@ var (
 )
 
 const (
-	wmTray    = 0x8001
-	wmStatus  = 0x8002
-	wmStopped = 0x8003
-	saveID    = 101
-	installID = 102
-	pauseID   = 103
+	wmTray        = 0x8001
+	wmStatus      = 0x8002
+	wmStopped     = 0x8003
+	wmConsent     = 0x8004
+	wmRemoteState = 0x8005
+	saveID        = 101
+	installID     = 102
+	pauseID       = 103
 )
 
 type point struct{ X, Y int32 }
@@ -64,7 +68,11 @@ type notifyIcon struct {
 	GUID                [16]byte
 	BalloonIcon         uintptr
 }
+type consentRequest struct{ answer chan bool }
 type agentWindow struct {
+	assistCheckbox                                                                                  uintptr
+	consentRequests                                                                                 chan consentRequest
+	remoteStop                                                                                      chan struct{}
 	window, serverField, tokenField, nameField, statusField, saveButton, installButton, pauseButton uintptr
 	dataDir                                                                                         string
 	config                                                                                          config
@@ -122,7 +130,7 @@ func (a *agentWindow) hide() {
 	}
 }
 func (a *agentWindow) controls(running bool) {
-	for _, control := range []uintptr{a.serverField, a.tokenField, a.nameField, a.saveButton, a.installButton} {
+	for _, control := range []uintptr{a.serverField, a.tokenField, a.nameField, a.saveButton, a.installButton, a.assistCheckbox} {
 		enabled := uintptr(1)
 		if running {
 			enabled = 0
@@ -143,7 +151,23 @@ func (a *agentWindow) start() {
 	setText(a.statusField, "正在采集。关闭或最小化窗口将收起到右下角托盘。")
 	go func() {
 		defer close(a.done)
+		var remote sync.WaitGroup
+		if a.config.AllowAssist {
+			remote.Add(1)
+			go func() {
+				defer remote.Done()
+				runAssistance(ctx, a.config, a.postStatus, a.consent, a.remoteStop, func(active bool) {
+					value := uintptr(0)
+					if active {
+						value = 1
+					}
+					user32.NewProc("PostMessageW").Call(a.window, wmRemoteState, value, 0)
+				})
+			}()
+		}
 		collectAndUpload(ctx, a.config, a.dataDir, a.postStatus)
+		cancel()
+		remote.Wait()
 		user32.NewProc("PostMessageW").Call(a.window, wmStopped, 0, 0)
 	}()
 }
@@ -152,6 +176,16 @@ func (a *agentWindow) save(install bool) {
 	c.Server = windowText(a.serverField)
 	c.Token = windowText(a.tokenField)
 	c.Name = windowText(a.nameField)
+	checked, _, _ := user32.NewProc("SendMessageW").Call(a.assistCheckbox, 0xf0, 0, 0)
+	c.AllowAssist = checked == 1
+	if c.AllowAssist && c.AssistKey == "" {
+		var key [32]byte
+		if _, err := rand.Read(key[:]); err != nil {
+			showError(err.Error())
+			return
+		}
+		c.AssistKey = hex.EncodeToString(key[:])
+	}
 	if err := validate(&c); err != nil {
 		showError(err.Error())
 		return
@@ -227,6 +261,22 @@ func (a *agentWindow) install() error {
 	}
 	return nil
 }
+func (a *agentWindow) consent(ctx context.Context) bool {
+	request := consentRequest{answer: make(chan bool, 1)}
+	select {
+	case a.consentRequests <- request:
+	case <-ctx.Done():
+		return false
+	}
+	user32.NewProc("PostMessageW").Call(a.window, wmConsent, 0, 0)
+	select {
+	case answer := <-request.answer:
+		return answer
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (a *agentWindow) popup() {
 	menu, _, _ := user32.NewProc("CreatePopupMenu").Call()
 	defer user32.NewProc("DestroyMenu").Call(menu)
@@ -234,7 +284,7 @@ func (a *agentWindow) popup() {
 		id   uintptr
 		text string
 	}{
-		{201, "打开采集端设置"}, {202, "打开控制端网页"}, {203, "退出采集端"},
+		{201, "打开采集端设置"}, {202, "打开控制端网页"}, {204, "结束远程协助"}, {203, "退出采集端"},
 	} {
 		user32.NewProc("AppendMenuW").Call(menu, 0, item.id, uintptr(unsafe.Pointer(wide(item.text))))
 	}
@@ -248,6 +298,11 @@ func (a *agentWindow) popup() {
 	case 202:
 		shell32.NewProc("ShellExecuteW").Call(a.window, uintptr(unsafe.Pointer(wide("open"))),
 			uintptr(unsafe.Pointer(wide(a.config.Server))), 0, 0, 1)
+	case 204:
+		select {
+		case a.remoteStop <- struct{}{}:
+		default:
+		}
 	case 203:
 		if a.cancel != nil {
 			a.cancel()
@@ -297,6 +352,30 @@ func windowProcedure(window uintptr, event uint32, wparam, lparam uintptr) uintp
 			app.statusMutex.Lock()
 			setText(app.statusField, app.statusText)
 			app.statusMutex.Unlock()
+			return 0
+		case wmConsent:
+			select {
+			case request := <-app.consentRequests:
+				answer, _, _ := user32.NewProc("MessageBoxW").Call(window,
+					uintptr(unsafe.Pointer(wide("主控端请求查看并操作本机桌面。\n允许后可以从右下角托盘随时结束。\n\n是否允许本次远程协助？"))),
+					uintptr(unsafe.Pointer(wide("LanPCMonitor · 远程协助确认"))), 0x50124)
+				request.answer <- answer == 6
+			default:
+			}
+			return 0
+		case wmRemoteState:
+			title := "LanPCMonitor · 电脑状态采集"
+			if wparam == 1 {
+				title = "LanPCMonitor · 远程协助中（右键可结束）"
+			}
+			for index := range app.icon.Tip {
+				app.icon.Tip[index] = 0
+			}
+			copy(app.icon.Tip[:], syscall.StringToUTF16(title))
+			if app.hasTray {
+				shell32.NewProc("Shell_NotifyIconW").Call(1, uintptr(unsafe.Pointer(&app.icon)))
+			}
+			setText(app.window, title)
 			return 0
 		case wmStopped:
 			app.cancel = nil
@@ -352,7 +431,7 @@ func runApplication() error {
 		user32.NewProc("SetForegroundWindow").Call(existing)
 		return nil
 	}
-	a := &agentWindow{dataDir: absolute}
+	a := &agentWindow{dataDir: absolute, consentRequests: make(chan consentRequest, 1), remoteStop: make(chan struct{}, 1)}
 	data, readErr := os.ReadFile(filepath.Join(absolute, "config.json"))
 	if readErr == nil {
 		if err := json.Unmarshal(data, &a.config); err != nil {
@@ -376,7 +455,7 @@ func runApplication() error {
 	app = a
 	window, _, err := user32.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(wide("LanPCMonitor · 采集端设置"))), 0x00ca0000,
-		200, 200, 620, 380, 0, 0, instance, 0)
+		200, 200, 620, 425, 0, 0, instance, 0)
 	if window == 0 {
 		return err
 	}
@@ -387,10 +466,14 @@ func runApplication() error {
 	a.tokenField = a.child("EDIT", a.config.Token, 0x00800000|0x80|0x20, 20, 108, 560, 26, 0)
 	a.child("STATIC", "设备显示名称", 0, 20, 146, 560, 22, 0)
 	a.nameField = a.child("EDIT", a.config.Name, 0x00800000|0x80, 20, 171, 560, 26, 0)
-	a.saveButton = a.child("BUTTON", "保存并采集", 0, 20, 213, 150, 34, saveID)
-	a.installButton = a.child("BUTTON", "安装并登录自启", 0, 180, 213, 200, 34, installID)
-	a.pauseButton = a.child("BUTTON", "暂停 / 修改配置", 0, 390, 213, 190, 34, pauseID)
-	a.statusField = a.child("STATIC", "运行后收起到右下角托盘。右键托盘图标可退出。", 0, 20, 264, 560, 65, 0)
+	a.assistCheckbox = a.child("BUTTON", "启用网页远程协助（每次由本机确认）", 3, 20, 212, 560, 28, 104)
+	if a.config.AllowAssist {
+		user32.NewProc("SendMessageW").Call(a.assistCheckbox, 0xf1, 1, 0)
+	}
+	a.saveButton = a.child("BUTTON", "保存并采集", 0, 20, 252, 150, 34, saveID)
+	a.installButton = a.child("BUTTON", "安装并登录自启", 0, 180, 252, 200, 34, installID)
+	a.pauseButton = a.child("BUTTON", "暂停 / 修改配置", 0, 390, 252, 190, 34, pauseID)
+	a.statusField = a.child("STATIC", "运行后收起到右下角托盘。右键托盘图标可退出。", 0, 20, 302, 560, 65, 0)
 	a.controls(false)
 	if *check {
 		if a.serverField == 0 || a.tokenField == 0 || a.nameField == 0 || a.installButton == 0 {

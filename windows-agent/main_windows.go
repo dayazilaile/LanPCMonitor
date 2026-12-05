@@ -22,13 +22,16 @@ import (
 )
 
 type config struct {
-	Server string
-	Token  string
-	ID     string
-	Name   string
+	AllowAssist bool
+	AssistKey   string
+	Server      string
+	Token       string
+	ID          string
+	Name        string
 }
 
 type sample struct {
+	CoreUsage []float64      `json:"-"`
 	ID        string         `json:"id"`
 	Name      string         `json:"name"`
 	OS        string         `json:"os"`
@@ -67,6 +70,7 @@ func collect(c config) (sample, error) {
 	if err != nil {
 		return sample{}, err
 	}
+	cores := processorTimes()
 	time.Sleep(time.Second)
 	endIdle, endTotal, err := ticks()
 	if err != nil {
@@ -99,7 +103,7 @@ func collect(c config) (sample, error) {
 	if _, err := rand.Read(random[:]); err != nil {
 		return sample{}, err
 	}
-	return sample{ID: c.ID, Name: c.Name, OS: "Windows", CPU: cpu, Memory: float64(memory.Load),
+	return sample{CoreUsage: corePercentages(cores, processorTimes()), ID: c.ID, Name: c.Name, OS: "Windows", CPU: cpu, Memory: float64(memory.Load),
 		Disk: 100 * float64(capacity-free) / float64(capacity), SampleID: hex.EncodeToString(random[:]),
 		SampledAt: float64(time.Now().UnixMilli()) / 1000}, nil
 }
@@ -131,6 +135,7 @@ func upload(ctx context.Context, client *http.Client, c config, queue string) (i
 	}
 	var paths []string
 	var records []json.RawMessage
+	batchBytes := 2
 	for _, file := range files {
 		if file.IsDir() || !strings.HasSuffix(file.Name(), ".json") {
 			continue
@@ -140,6 +145,10 @@ func upload(ctx context.Context, client *http.Client, c config, queue string) (i
 		if err != nil {
 			return 0, err
 		}
+		if len(records) != 0 && batchBytes+len(data)+1 > 1500000 {
+			break
+		}
+		batchBytes += len(data) + 1
 		paths = append(paths, path)
 		records = append(records, data)
 		if len(records) == 100 {
@@ -233,6 +242,8 @@ func collectAndUpload(ctx context.Context, c config, dataDir string, status func
 	}()
 	defer uploadWorker.Wait()
 	hardware := readInventory(ctx)
+	sampler := newRuntimeSampler()
+	defer sampler.close()
 	for ctx.Err() == nil {
 		start := time.Now()
 		record, err := collect(c)
@@ -241,6 +252,8 @@ func collectAndUpload(ctx context.Context, c config, dataDir string, status func
 		}
 		if err == nil {
 			enrich(&record, hardware)
+			record.Details.AssistEnabled = c.AllowAssist
+			sampler.enrich(record.Details)
 			err = store(queue, record)
 		}
 		if err != nil {

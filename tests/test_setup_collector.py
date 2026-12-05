@@ -66,7 +66,7 @@ class WindowFlowTests(unittest.TestCase):
         self.root.withdraw()
         self.directory = tempfile.TemporaryDirectory()
         self.project = Path(self.directory.name)
-        for name in ['server.py', 'dashboard.html', 'device_details.py']:
+        for name in ['server.py', 'dashboard.html', 'dashboard.js', 'assistance.js', 'device_details.py', 'assistance.py']:
             (self.project / name).write_bytes((launcher.ROOT / name).read_bytes())
         self.crypto = patch.object(launcher, 'crypt_bytes', side_effect=fixture_crypto)
         self.crypto.start()

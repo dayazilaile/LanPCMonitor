@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from device_details import read_details
+from assistance import Assistance
 
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 2097152
@@ -48,6 +49,23 @@ def read_sample(payload):
     if type(sampled_at) not in (int, float) or not 0 < sampled_at <= 253402300799:
         raise ValueError
     return {**report, "sample_id": sample_id, "sampled_at": sampled_at}
+
+
+def history_record(report):
+    # Keep the time series compact. Current full inventory stays in devices.
+    result = {key: value for key, value in report.items() if key != "details"}
+    details = report.get("details", {})
+    metrics = {key: details[key] for key in (
+        "memory_used", "memory_available", "memory_total", "current_mhz", "process_count",
+        "disk_active", "disk_read_rate", "disk_write_rate",
+    ) if key in details}
+    for field in ("receive_rate", "send_rate"):
+        rates = [nic[field] for nic in details.get("networks", []) if field in nic]
+        if rates:
+            metrics["network_" + field] = sum(rates)
+    if metrics:
+        result["details"] = metrics
+    return result
 
 
 class MonitorServer(ThreadingHTTPServer):
@@ -86,8 +104,12 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
         path = urlsplit(self.path).path
+        if self.server.assistance.viewer_get(self, path, parse_qs(urlsplit(self.path).query)):
+            return
         if path == "/":
             self.send_body(200, self.server.page, "text/html; charset=utf-8")
+        elif path in ("/dashboard.js", "/assistance.js"):
+            self.send_body(200, self.server.scripts[path], "application/javascript; charset=utf-8")
         elif path == "/api/devices":
             with closing(sqlite3.connect(self.server.database)) as db:
                 rows = db.execute("SELECT report, seen FROM devices ORDER BY seen DESC").fetchall()
@@ -97,18 +119,40 @@ class Handler(BaseHTTPRequestHandler):
                 for report, seen in rows
             ]})
         elif path == "/api/history":
-            device = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
+            query = parse_qs(urlsplit(self.path).query)
+            device = query.get("id", [""])[0]
+            minutes = query.get("minutes", [None])[0]
+            if minutes is not None and minutes not in ("10", "60", "360", "1440"):
+                self.send_json(400, {"error": "历史范围无效"})
+                return
             with closing(sqlite3.connect(self.server.database)) as db:
-                rows = db.execute(
-                    "SELECT report FROM samples WHERE device_id = ? ORDER BY sampled_at DESC LIMIT 100",
-                    (device,),
-                ).fetchall()
+                if minutes is None:
+                    rows = db.execute(
+                        "SELECT report FROM samples WHERE device_id = ? ORDER BY sampled_at DESC LIMIT 100",
+                        (device,),
+                    ).fetchall()
+                else:
+                    interval = max(15, int(minutes) * 60 / 720)
+                    now = time.time()
+                    rows = db.execute("""
+                        SELECT report FROM (
+                            SELECT report, sampled_at,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY CAST(sampled_at / ? AS INTEGER)
+                                ORDER BY sampled_at DESC, sample_id DESC
+                            ) AS position
+                            FROM samples WHERE device_id=? AND sampled_at>=? AND sampled_at<=?
+                        ) WHERE position=1 ORDER BY sampled_at ASC LIMIT 720
+                    """, (interval, device, now - int(minutes)*60, now+120)).fetchall()
             self.send_json(200, {"samples": [json.loads(row[0]) for row in rows]})
         else:
             self.send_json(404, {"error": "找不到页面"})
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path.startswith("/api/assist/"):
+            self.server.assistance.post(self, path)
+            return
         if path not in ("/api/report", "/api/reports"):
             self.send_json(404, {"error": "找不到接口"})
             return
@@ -134,17 +178,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         with closing(sqlite3.connect(self.server.database)) as db, db:
             seen = time.time()
-            if path == "/api/reports":
-                db.executemany("""
-                    INSERT INTO samples (device_id, sample_id, sampled_at, report)
-                    VALUES (?, ?, ?, ?) ON CONFLICT(device_id, sample_id) DO NOTHING
-                """, [(r["id"], r["sample_id"], r["sampled_at"], json.dumps(r)) for r in reports])
-                report = json.loads(db.execute(
-                    "SELECT report FROM samples WHERE device_id = ? ORDER BY sampled_at DESC LIMIT 1",
-                    (reports[0]["id"],),
-                ).fetchone()[0])
-            else:
-                report = reports[0]
+            if path == "/api/report":
+                reports[0].update(sample_id=secrets.token_hex(16), sampled_at=seen)
+            db.executemany("""
+                INSERT INTO samples (device_id, sample_id, sampled_at, report)
+                VALUES (?, ?, ?, ?) ON CONFLICT(device_id, sample_id) DO NOTHING
+            """, [(r["id"], r["sample_id"], r["sampled_at"], json.dumps(history_record(r))) for r in reports])
+            report = max(reports, key=lambda item: item["sampled_at"])
+            existing = db.execute("SELECT report FROM devices WHERE id=?", (report["id"],)).fetchone()
+            if existing:
+                previous = json.loads(existing[0])
+                if previous.get("sampled_at", 0) >= report["sampled_at"]:
+                    report = previous
             db.execute("""
                 INSERT INTO devices (id, report, seen) VALUES (?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET report=excluded.report, seen=excluded.seen
@@ -180,11 +225,13 @@ def main():
         """)
         db.execute("CREATE INDEX IF NOT EXISTS samples_by_time ON samples (device_id, sampled_at DESC)")
     with MonitorServer((args.host, args.port), Handler) as server:
+        server.assistance = Assistance(args.db)
         server.viewer_auth = b"Basic " + base64.b64encode(f"admin:{password}".encode())
         server.agent_auth = f"Bearer {token}".encode()
         server.database = args.db
         server.offline_after = args.offline_after
         server.page = (ROOT / "dashboard.html").read_bytes()
+        server.scripts = {"/" + name: (ROOT / name).read_bytes() for name in ("dashboard.js", "assistance.js")}
         print(f"看板已监听 {args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()

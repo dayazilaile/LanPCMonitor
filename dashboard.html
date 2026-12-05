@@ -16,6 +16,22 @@ meter{height:10px;width:55px}meter::-webkit-meter-bar{background:#303c50;border:
 dialog{width:min(960px,95vw);max-height:90vh;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:18px;padding:26px}dialog::backdrop{background:#050a14c9}dialog header{margin-bottom:16px}.close{font-size:14px}dialog section{margin-top:18px}
 .details-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.panel{padding:20px}.facts{display:grid;grid-template-columns:100px 1fr;gap:10px 16px;margin:0;font-size:14px}.facts dt{color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}.full{grid-column:1/-1}.disk{margin:14px 0}.disk meter{width:100%;height:13px}.disk-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}.disk .sub{margin-top:4px}.network{padding:10px 0;border-bottom:1px solid var(--line)}.network:last-child{border:0}.history-table{font-size:13px}.dialog-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}.notice{color:var(--muted);font-size:13px}#history-status{min-height:22px}
 @media(max-width:740px){main{padding:0 14px;margin:24px auto}h1{font-size:23px}.card{padding:13px}.summary{gap:8px}.card strong{font-size:26px}.details-grid{grid-template-columns:1fr}.full{grid-column:auto}.facts{grid-template-columns:85px 1fr}dialog{padding:18px}.device-table thead{display:none}.device-table tbody{display:grid;gap:12px;padding:12px}.device-table tr{display:grid;grid-template-columns:1fr 1fr;padding:14px;border:1px solid var(--line);border-radius:10px}.device-table td{border:0;padding:5px 0}.device-table .name-cell{grid-column:1/-1;margin-bottom:5px}.device-table td[data-label]::before{content:attr(data-label);display:block;font-size:11px;color:var(--muted)}.filters input{max-width:100%;width:210px}.section-header{padding:16px}}
+
+dialog{width:min(1180px,96vw)}
+.tabs{display:flex;gap:8px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:16px;flex-wrap:wrap}
+.tabs [aria-selected="true"]{background:#273b60;border-color:var(--accent);color:var(--accent)}
+.compact{padding:12px 0}.compact h3{margin:0}.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.chart-card{margin:0}.chart-card:last-child{grid-column:1/-1}.chart-card h3{display:flex;justify-content:space-between;gap:12px}
+.chart-wrap{position:relative;height:190px}canvas{width:100%;height:190px;display:block;touch-action:pan-y}
+.current{font-variant-numeric:tabular-nums;color:var(--accent);font-size:14px}.legend{display:flex;gap:20px;font-size:12px;margin-top:-8px;margin-bottom:8px}
+.legend .read{color:#8bb5ff}.legend .write{color:#6fe0b0}.chart-tip{position:absolute;top:0;right:0;background:#0e131cee;border:1px solid var(--line);font-size:12px;padding:6px 10px;border-radius:7px;pointer-events:none;white-space:pre-line}
+.cores{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:10px}.core{padding:10px;background:var(--bg);border:1px solid var(--line);border-radius:8px}.core meter{width:100%}
+.parts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}.part{padding:14px;border:1px solid var(--line);border-radius:8px}.part h4{margin:0 0 12px;font-size:14px}
+#process-table td{font-variant-numeric:tabular-nums}.highest{background:#223752}.process-name{overflow-wrap:anywhere;max-width:300px}
+.desktop-wrap{min-height:100px;overflow:auto;margin-top:16px;background:#050911;border-radius:8px}
+#assist-frame{display:block;max-width:100%;max-height:70vh;width:auto;height:auto;margin:auto;touch-action:none;outline:none;cursor:crosshair}
+#assist-frame:focus{box-shadow:inset 0 0 0 2px var(--accent)}#assist-toolbar{margin-top:14px}
+@media(max-width:740px){.charts{grid-template-columns:1fr}.chart-card:last-child{grid-column:auto}.parts{grid-template-columns:1fr}.tabs{gap:5px}.tabs button{padding:7px 10px;font-size:13px}.chart-wrap,canvas{height:170px}}
 </style>
 </head>
 <body>
@@ -38,17 +54,48 @@ dialog{width:min(960px,95vw);max-height:90vh;background:var(--bg);color:var(--te
 </section>
 <dialog id="device-dialog">
 <header><div><h2 id="device-title">设备详情</h2><span class="muted" id="device-subtitle"></span></div><form method="dialog"><button class="close">关闭</button></form></header>
+<div class="tabs" role="tablist" aria-label="设备详情">
+<button role="tab" id="tab-performance" aria-controls="performance-panel" aria-selected="true" data-tab="performance">性能趋势</button>
+<button role="tab" id="tab-processes" aria-controls="processes-panel" aria-selected="false" data-tab="processes">应用与进程</button>
+<button role="tab" id="tab-hardware" aria-controls="hardware-panel" aria-selected="false" data-tab="hardware">硬件资料</button>
+</div>
+<div id="performance-panel" role="tabpanel" aria-labelledby="tab-performance">
+<div class="section-header compact"><h3>历史性能</h3><div class="filters">
+<select id="history-range" aria-label="历史时间范围"><option value="10">最近 10 分钟</option><option value="60" selected>最近 1 小时</option><option value="360">最近 6 小时</option><option value="1440">最近 24 小时</option></select>
+<button id="reload-history">刷新</button></div></div>
+<p id="history-status" class="notice" role="status"></p>
+<div class="charts">
+<section class="panel chart-card"><h3>CPU 使用率 <span id="cpu-current" class="current"></span></h3><div class="chart-wrap"><canvas id="cpu-chart" aria-label="CPU 使用率折线图"></canvas><span class="chart-tip" hidden></span></div></section>
+<section class="panel chart-card"><h3>内存使用率 <span id="memory-current" class="current"></span></h3><div class="chart-wrap"><canvas id="memory-chart" aria-label="内存使用率折线图"></canvas><span class="chart-tip" hidden></span></div></section>
+<section class="panel chart-card"><h3>磁盘活动 <span id="disk-current" class="current"></span></h3><div class="chart-wrap"><canvas id="disk-chart" aria-label="磁盘活动折线图"></canvas><span class="chart-tip" hidden></span></div></section>
+<section class="panel chart-card"><h3>磁盘读写速率</h3><div class="legend"><span class="read">读取</span><span class="write">写入</span></div><div class="chart-wrap"><canvas id="disk-io-chart" aria-label="磁盘读写速率折线图"></canvas><span class="chart-tip" hidden></span></div></section>
+<section class="panel chart-card"><h3>网络收发速率</h3><div class="legend"><span class="read">接收</span><span class="write">发送</span></div><div class="chart-wrap"><canvas id="network-chart" aria-label="网络收发速率折线图"></canvas><span class="chart-tip" hidden></span></div></section>
+</div>
+<section><h3>最近 30 条采样</h3><div class="scroll"><table class="history-table" id="history-table" hidden><thead><tr><th>采样时间</th><th>CPU</th><th>内存</th><th>监控盘空间</th></tr></thead><tbody id="history-rows"></tbody></table></div></section>
+</div>
+<div id="processes-panel" role="tabpanel" aria-labelledby="tab-processes" hidden>
+<div class="section-header compact"><h3 id="process-title">应用占用</h3><div class="filters">
+<select id="process-view" aria-label="应用或进程"><option value="applications">按应用汇总</option><option value="processes">高占用进程</option></select>
+<select id="process-sort" aria-label="资源排序"><option value="working_set">内存占用最多</option><option value="cpu">CPU 占用最多</option><option value="name">按名称</option></select></div></div>
+<p id="process-status" class="notice" role="status"></p>
+<div class="scroll"><table id="process-table"><thead><tr><th>名称</th><th id="process-id-heading">进程数</th><th>CPU</th><th>内存（工作集）</th><th>专用提交</th></tr></thead><tbody id="process-rows"></tbody></table></div>
+<p class="notice">应用按进程名称汇总。进程列表选取 CPU 和内存占用靠前的进程；系统权限可能影响可读取范围。CPU 占用按全机算力归一化，第二次采样后显示。</p>
+</div>
+<div id="hardware-panel" role="tabpanel" aria-labelledby="tab-hardware" hidden>
 <div class="details-grid">
 <section class="panel"><h3>设备与系统</h3><dl class="facts" id="system-facts"></dl></section>
-<section class="panel"><h3>处理器与内存</h3><dl class="facts" id="hardware-facts"></dl></section>
+<section class="panel"><h3>处理器与系统资源</h3><dl class="facts" id="hardware-facts"></dl></section>
+<section class="panel full"><h3>逻辑处理器占用</h3><div id="cpu-cores" class="cores"></div></section>
+<section class="panel full"><h3>内存条与插槽</h3><p id="memory-summary" class="notice"></p><div id="memory-modules" class="parts"></div></section>
+<section class="panel full"><h3>处理器插槽</h3><div id="processors" class="parts"></div></section>
+<section class="panel full"><h3>物理硬盘</h3><div id="physical-disks" class="parts"></div></section>
 <section class="panel"><h3>存储分区</h3><div id="disks"></div></section>
-<section class="panel"><h3>网络连接</h3><div id="networks"></div></section>
+<section class="panel"><h3>网络接口</h3><div id="networks"></div></section>
+<section class="panel full"><h3>显示适配器</h3><div id="graphics" class="parts"></div></section>
 </div>
-<p id="legacy-notice" class="notice" hidden>当前设备尚未上报完整资料，升级该电脑上的采集端后可显示更多信息。</p>
-<div class="dialog-actions"><button id="remote-button">远程桌面连接</button><button id="reload-history">刷新采样记录</button></div>
-<section><h3>最近采样记录</h3><p id="history-status" class="notice" role="status"></p>
-<div class="scroll"><table class="history-table" id="history-table" hidden><thead><tr><th>采样时间</th><th>CPU</th><th>内存</th><th>系统盘</th></tr></thead><tbody id="history-rows"></tbody></table></div>
-</section>
+<p id="legacy-notice" class="notice" hidden>升级该电脑上的采集端后可显示更多信息。硬件或系统未提供的字段显示“未上报”。</p>
+</div>
+<div class="dialog-actions"><button id="assist-button" class="primary">网页远程协助</button><button id="remote-button">Windows 远程桌面</button></div>
 </dialog>
 <dialog id="remote-dialog">
 <header><h2>远程桌面连接</h2><form method="dialog"><button>关闭</button></form></header>
@@ -58,160 +105,14 @@ dialog{width:min(960px,95vw);max-height:90vh;background:var(--bg);color:var(--te
 <p id="remote-status" class="notice"></p>
 <button id="remote-download" class="primary">下载远程桌面连接文件</button>
 </dialog>
+<dialog id="assist-dialog">
+<header><div><h2>网页远程协助</h2><span id="assist-status" class="notice" role="status">正在连接…</span></div><div class="filters"><button id="assist-retry">重新请求</button><button id="assist-stop">结束协助并关闭</button></div></header>
+<p class="notice">被控电脑确认后显示桌面。点击画面后可使用键盘，拖动可移动窗口，右键和滚轮可操作远程桌面。Windows 登录界面及高权限安全桌面受系统限制。</p>
+<div id="assist-toolbar" class="filters" hidden><input id="assist-text" maxlength="512" placeholder="发送中文或粘贴文本" aria-label="发送文本"><button id="assist-send-text">发送文本</button><button id="assist-enter">Enter</button><button id="assist-escape">Esc</button></div>
+<div class="desktop-wrap"><img id="assist-frame" hidden tabindex="0" alt="被控电脑桌面，可点击和使用键盘操作"></div>
+</dialog>
 </main>
-<script>
-const byId = id => document.getElementById(id);
-const formatTime = new Intl.DateTimeFormat('zh-CN', {dateStyle:'short', timeStyle:'medium'});
-let devices = null;
-let selectedDevice = null;
-let historyRequest = 0;
-function element(tag, text, className = '') {
-    const node = document.createElement(tag);
-    node.textContent = text;
-    node.className = className;
-    return node;
-}
-function bytes(value) {
-    if (!Number.isFinite(value)) return '未上报';
-    if (value < 1024) return value + ' B';
-    const unit = Math.min(4, Math.floor(Math.log(value) / Math.log(1024)));
-    return (value / 1024 ** unit).toFixed(1) + ' ' + ['B','KB','MB','GB','TB'][unit];
-}
-function uptime(seconds) {
-    if (!Number.isFinite(seconds)) return '未上报';
-    return Math.floor(seconds/86400) + ' 天 ' + Math.floor(seconds%86400/3600) + ' 小时';
-}
-function addresses(device) {
-    return [...new Set((device.details?.networks || []).flatMap(network => network.ipv4 || []))];
-}
-function facts(target, pairs) {
-    byId(target).replaceChildren(...pairs.flatMap(([label,value]) => [
-        element('dt',label), element('dd',value === undefined || value === null || value === '' ? '未上报' : String(value))
-    ]));
-}
-function usage(value) {
-    const group = element('div','','metric');
-    const meter = document.createElement('meter');
-    meter.min=0; meter.max=100; meter.value=value;
-    group.append(meter,element('span',Number(value.toFixed(1))+'%'));
-    return group;
-}
-function metric(value) {
-    const cell = document.createElement('td');
-    cell.append(usage(value));
-    return cell;
-}
-function showDetails(device) {
-    selectedDevice = device;
-    const d = device.details || {};
-    byId('device-title').textContent = device.name;
-    byId('device-subtitle').textContent = (device.online ? '在线' : '离线 · 显示最后上报的数据') + ' · 最近上报 ' + formatTime.format(device.seen*1000);
-    byId('legacy-notice').hidden = Boolean(device.details);
-    facts('system-facts',[
-        ['电脑名称',d.hostname || device.name],['设备 ID',device.id],['操作系统',device.os],
-        ['厂商 / 型号',[d.manufacturer,d.model].filter(Boolean).join(' / ')],['序列号',d.serial],
-        ['系统架构',d.architecture],['开机时长',uptime(d.uptime_seconds)],['采集端版本',d.agent_version]
-    ]);
-    facts('hardware-facts',[
-        ['CPU 型号',d.cpu_model],['核心 / 线程',d.cpu_cores ? d.cpu_cores+' 核 / '+d.cpu_threads+' 线程' : d.cpu_threads ? d.cpu_threads+' 线程' : undefined],
-        ['标称频率',d.cpu_mhz ? (d.cpu_mhz/1000).toFixed(2)+' GHz' : undefined],['CPU 占用',device.cpu.toFixed(1)+'%'],
-        ['内存占用',bytes(d.memory_used)+' / '+bytes(d.memory_total)],['内存使用率',device.memory.toFixed(1)+'%'],
-        ['显示适配器',(d.gpus || []).join('、')]
-    ]);
-    const disks = (d.disks || []).map(disk => {
-        const block = element('div','','disk');
-        const head = element('div','','disk-head');
-        head.append(element('strong',disk.path),element('span',disk.used_percent.toFixed(1)+'%'));
-        const bar = document.createElement('meter');
-        bar.min=0;bar.max=100;bar.value=disk.used_percent;
-        block.append(head,bar,element('span','可用 '+bytes(disk.free_bytes)+' / 总计 '+bytes(disk.total_bytes)+(disk.fstype?' · '+disk.fstype:''),'sub'));
-        return block;
-    });
-    byId('disks').replaceChildren(...(disks.length ? disks : [element('p','未上报分区信息','notice')]));
-    const networks = (d.networks || []).map(network => {
-        const block = element('div','','network');
-        block.append(element('strong',network.name),element('div',(network.ipv4 || []).join(' · ')),element('span','MAC '+(network.mac || '未上报'),'sub'));
-        return block;
-    });
-    byId('networks').replaceChildren(...(networks.length ? networks : [element('p','未上报网络信息','notice')]));
-    if (!byId('device-dialog').open) byId('device-dialog').showModal();
-    loadHistory();
-}
-async function loadHistory() {
-    if (!selectedDevice) return;
-    const requestId=++historyRequest;
-    byId('history-status').textContent='正在读取…';
-    byId('history-table').hidden=true;
-    try {
-        const response=await fetch('/api/history?id='+encodeURIComponent(selectedDevice.id),{signal:AbortSignal.timeout(5000)});
-        if(!response.ok) throw new Error(response.status);
-        const {samples}=await response.json();
-        if(requestId!==historyRequest) return;
-        byId('history-status').textContent=samples.length ? '最近 '+samples.length+' 条，按实际采样时间排列。' : '暂无采样记录。';
-        byId('history-table').hidden=samples.length===0;
-        byId('history-rows').replaceChildren(...samples.map(sample=>{
-            const row=document.createElement('tr');
-            row.append(element('td',formatTime.format(sample.sampled_at*1000)),metric(sample.cpu),metric(sample.memory),metric(sample.disk));
-            return row;
-        }));
-    } catch {
-        if(requestId===historyRequest) byId('history-status').textContent='暂时无法读取采样记录。';
-    }
-}
-function render() {
-    const online=devices.filter(device=>device.online).length;
-    byId('total').textContent=devices.length;byId('online').textContent=online;byId('offline').textContent=devices.length-online;
-    const query=byId('search').value.trim().toLowerCase();
-    const filter=byId('filter').value;
-    const matches=devices.filter(device=>[device.name,device.os,device.id,...addresses(device)].some(value=>value.toLowerCase().includes(query))&&(filter==='all'||device.online===(filter==='online')));
-    byId('table').hidden=matches.length===0;byId('empty').hidden=matches.length!==0;
-    byId('empty').textContent=devices.length?'没有符合筛选条件的电脑。':'暂无设备。启动各台电脑的采集端后，设备会自动显示。';
-    byId('rows').replaceChildren(...matches.map(device=>{
-        const row=document.createElement('tr');
-        const name=element('td','','name-cell');
-        const button=element('button',device.name,'link');
-        button.addEventListener('click',()=>showDetails(device));
-        name.append(button,element('span',device.details?.cpu_model||device.os,'sub'));
-        const cells=[element('td',device.online?'在线':'离线',device.online?'online':'offline'),
-            element('td',addresses(device).join(' / ')||'未上报'),metric(device.cpu),metric(device.memory),metric(device.disk),
-            element('td',formatTime.format(device.seen*1000),'muted')];
-        cells.forEach((cell,index)=>cell.dataset.label=['状态','IP 地址','CPU','内存','系统盘','最近上报'][index]);
-        row.append(name,...cells);
-        return row;
-    }));
-    if(selectedDevice) selectedDevice=devices.find(device=>device.id===selectedDevice.id)||selectedDevice;
-}
-byId('remote-button').addEventListener('click',()=>{
-    const ips=addresses(selectedDevice);
-    byId('remote-address').replaceChildren(...ips.map(ip=>{
-        const option=element('option',ip);option.value=ip;return option;
-    }));
-    byId('remote-status').textContent=ips.length?'该连接使用 Windows 远程桌面，需要被控电脑允许远程登录。':'这台电脑尚未上报 IP，请先升级或启动该电脑的采集端。';
-    byId('remote-download').disabled=ips.length===0;
-    byId('remote-dialog').showModal();
-});
-byId('remote-download').addEventListener('click',()=>{
-    const ip=byId('remote-address').value;
-    if(!addresses(selectedDevice).includes(ip)||!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip))return;
-    const content='full address:s:'+ip+':3389\r\nprompt for credentials:i:1\r\nauthentication level:i:2\r\nredirectclipboard:i:0\r\n';
-    const url=URL.createObjectURL(new Blob([content],{type:'application/x-rdp'}));
-    const link=element('a','');link.href=url;link.download='LanPCMonitor-'+ip+'.rdp';document.body.append(link);link.click();link.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),10000);
-});
-byId('search').addEventListener('input',()=>{if(devices)render()});
-byId('filter').addEventListener('change',()=>{if(devices)render()});
-byId('reload-history').addEventListener('click',loadHistory);
-async function refresh(){
-    try{
-        const response=await fetch('/api/devices',{signal:AbortSignal.timeout(5000)});
-        if(!response.ok)throw new Error(response.status);
-        ({devices}=await response.json());render();
-        byId('sync').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN');
-    }catch{
-        byId('sync').textContent=devices?'连接中断 · 显示上次读取的状态':'暂时无法连接 · 正在重试';
-    }finally{setTimeout(refresh,5000)}
-}
-refresh();
-</script>
+<script src="/dashboard.js"></script>
+<script src="/assistance.js"></script>
 </body>
 </html>

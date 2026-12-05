@@ -16,7 +16,7 @@ def main():
         raise RuntimeError('Git tag and VERSION do not match')
     source = ROOT / 'downloads' / 'LanPCMonitor-Collector.zip'
     with zipfile.ZipFile(source, 'w', zipfile.ZIP_DEFLATED) as archive:
-        for name in ['server.py', 'dashboard.html', 'setup_collector.py', 'device_details.py', 'windows_tray.py', 'start-collector.bat', 'README.md', 'VERSION']:
+        for name in ['server.py', 'dashboard.html', 'dashboard.js', 'assistance.js', 'assistance.py', 'setup_collector.py', 'device_details.py', 'windows_tray.py', 'start-collector.bat', 'README.md', 'VERSION']:
             data = (ROOT / name).read_bytes()
             if name.endswith('.bat'):
                 data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
