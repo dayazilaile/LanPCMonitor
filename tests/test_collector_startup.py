@@ -26,7 +26,7 @@ class StartupTests(unittest.TestCase):
                 except RuntimeError as error:
                     launcher.report_startup_error(error)
                 log = Path(directory) / 'collector-startup.log'
-                self.assertIn('fixture startup failure', log.read_text())
+                self.assertIn('fixture startup failure', log.read_text(encoding='utf-8'))
                 self.assertIn(str(log), stderr.getvalue())
                 self.assertIn('RuntimeError', stderr.getvalue())
 

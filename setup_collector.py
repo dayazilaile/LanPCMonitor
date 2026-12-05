@@ -323,6 +323,9 @@ def main():
             output = (directory / 'collector.log').open('a', encoding='utf-8', buffering=1)
             sys.stdout = output
             sys.stderr = output
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, 'reconfigure'):
+                stream.reconfigure(encoding='utf-8', errors='backslashreplace')
         sys.argv = [str(BUNDLE / 'server.py'), *sys.argv[2:]]
         runpy.run_path(str(BUNDLE / 'server.py'), run_name='__main__')
         return

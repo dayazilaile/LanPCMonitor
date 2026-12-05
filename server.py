@@ -4,6 +4,7 @@ import json
 import math
 import os
 import secrets
+import socket
 import sqlite3
 import time
 from contextlib import closing
@@ -42,6 +43,16 @@ def read_sample(payload):
     if type(sampled_at) not in (int, float) or not 0 < sampled_at <= 253402300799:
         raise ValueError
     return {**report, "sample_id": sample_id, "sampled_at": sampled_at}
+
+
+class MonitorServer(ThreadingHTTPServer):
+    # Windows SO_REUSEADDR permits conflicting listeners. Own the selected port exclusively.
+    allow_reuse_address = os.name != 'nt'
+
+    def server_bind(self):
+        if os.name == 'nt':
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -159,7 +170,7 @@ def main():
             )
         """)
         db.execute("CREATE INDEX IF NOT EXISTS samples_by_time ON samples (device_id, sampled_at DESC)")
-    with ThreadingHTTPServer((args.host, args.port), Handler) as server:
+    with MonitorServer((args.host, args.port), Handler) as server:
         server.viewer_auth = b"Basic " + base64.b64encode(f"admin:{password}".encode())
         server.agent_auth = f"Bearer {token}".encode()
         server.database = args.db

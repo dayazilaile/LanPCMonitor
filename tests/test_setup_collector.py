@@ -123,8 +123,8 @@ class WindowFlowTests(unittest.TestCase):
         self.assertTrue(self.config.exists())
         self.assertEqual(launcher.load_settings(self.config)['port'], port)
         self.assertEqual(launcher.load_settings(self.config)['token'], 'fixture-monitor-token')
-        self.assertNotIn('fixture-monitor-password', self.app.log_path.read_text())
-        self.assertNotIn('fixture-monitor-token', self.app.log_path.read_text())
+        self.assertNotIn('fixture-monitor-password', self.app.log_path.read_text(encoding='utf-8'))
+        self.assertNotIn('fixture-monitor-token', self.app.log_path.read_text(encoding='utf-8'))
         for widget in self.root.winfo_children():
             widget.destroy()
         self.app = launcher.CollectorWindow(self.root, project_dir=self.project, config_path=self.config)
