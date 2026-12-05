@@ -2,9 +2,9 @@
 
 项目分为采集端和收集端。
 
-- [下载 Windows 64 位采集端](downloads/LanPCMonitor-Agent-Windows.zip)
-- [下载最新 Windows 64 位看板](https://github.com/dayazilaile/LanPCMonitor/releases/latest)
-- [下载源码收集端](downloads/LanPCMonitor-Collector.zip)
+- **看板电脑**：[下载最新 Windows 64 位看板](https://github.com/dayazilaile/LanPCMonitor/releases/latest)，解压后运行 `LanPCMonitor-Collector.exe`。
+- **被监控的电脑**：[下载 Windows 64 位采集端](downloads/LanPCMonitor-Agent-Windows.zip)。
+- [下载源码收集端](downloads/LanPCMonitor-Collector.zip)（需要 Python）。
 
 在一台电脑上运行看板服务，在每台需要监控的电脑上运行采集程序。看板显示设备名称、操作系统、在线状态、CPU、内存、磁盘使用率和最近上报时间。
 
