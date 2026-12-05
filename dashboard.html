@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>局域网电脑状态监控</title>
+<style>
+:root{color-scheme:dark;--bg:#101319;--panel:#191e28;--border:#2a3240;--muted:#a6b2c3;--green:#5ce3ad;--orange:#ffbd87;--blue:#92adff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#f2f5fc;font:15px/1.55 system-ui,sans-serif}
+main{width:min(1120px,calc(100% - 40px));margin:64px auto}
+header,.section-header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+h1{font-size:40px;margin:0;letter-spacing:-.04em} h2{font-size:19px;margin:0}
+#sync,.muted{color:var(--muted)}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:28px 0 32px}
+.card,.inventory{background:var(--panel);border:1px solid var(--border);border-radius:16px}
+.card{padding:20px 24px}.card strong{display:block;font-size:34px;font-variant-numeric:tabular-nums}
+.online{color:var(--green)}.offline{color:var(--orange)}
+.section-header{padding:20px 24px}
+input,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--border);padding:8px 12px;border-radius:8px}
+input{width:min(220px,100%)}.filters{display:flex;gap:8px;flex-wrap:wrap}
+.scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}
+th,td{padding:14px 16px;border-top:1px solid var(--border)}
+th:first-child,td:first-child{padding-left:24px}th:last-child,td:last-child{padding-right:24px}
+th{color:var(--muted);font-size:13px;font-weight:500}
+.device{font-weight:650}.detail{display:block;color:var(--muted);font-size:12px}
+.metric{display:flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}
+meter{width:54px;height:10px}meter::-webkit-meter-bar{background:#30394b;border:0}meter::-webkit-meter-optimum-value{background:var(--blue)}
+button{font:inherit;color:var(--blue);background:transparent;border:0;cursor:pointer}
+dialog{max-width:min(95vw,760px);background:var(--panel);color:inherit;border:1px solid var(--border);border-radius:16px;padding:20px}
+dialog::backdrop{background:#0009}
+.empty{text-align:center;color:var(--muted);padding:45px 20px;border-top:1px solid var(--border);margin:0}
+@media(max-width:600px){main{margin:30px auto}.summary{gap:8px}.card{padding:12px}.card strong{font-size:26px}h1{font-size:32px}}
+</style>
+<main>
+<header><h1>局域网电脑状态监控</h1><span id="sync" role="status">正在读取状态…</span></header>
+<section class="summary" aria-label="设备统计">
+<div class="card"><span class="muted">设备总数</span><strong id="total">—</strong></div>
+<div class="card"><span class="muted">在线</span><strong id="online" class="online">—</strong></div>
+<div class="card"><span class="muted">离线</span><strong id="offline" class="offline">—</strong></div>
+</section>
+<section class="inventory">
+<div class="section-header"><h2>设备列表</h2><div class="filters">
+<input id="search" type="search" placeholder="搜索设备名称或系统" aria-label="搜索设备名称或系统">
+<select id="filter" aria-label="筛选在线状态"><option value="all">全部状态</option><option value="online">在线</option><option value="offline">离线</option></select>
+</div></div>
+<div class="scroll"><table id="table" hidden>
+<thead><tr><th scope="col">设备</th><th scope="col">状态</th><th scope="col">CPU</th><th scope="col">内存</th><th scope="col">磁盘</th><th scope="col">最近上报</th><th scope="col">记录</th></tr></thead>
+<tbody id="rows"></tbody>
+</table></div>
+<p id="empty" class="empty">正在加载设备…</p>
+</section>
+<dialog id="history">
+<header><h2 id="history-title">采样记录</h2><form method="dialog"><button>关闭</button></form></header>
+<p id="history-status" role="status"></p>
+<div class="scroll"><table id="history-table" hidden>
+<thead><tr><th>采样时间</th><th>CPU</th><th>内存</th><th>磁盘</th></tr></thead>
+<tbody id="history-rows"></tbody>
+</table></div>
+</dialog>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const formatTime = new Intl.DateTimeFormat('zh-CN', {dateStyle:'short', timeStyle:'medium'});
+let devices = null;
+
+function element(tag, value, className = '') {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    node.className = className;
+    return node;
+}
+
+function metric(value, label) {
+    const cell = element('td', '');
+    const group = element('div', '', 'metric');
+    const bar = document.createElement('meter');
+    bar.min = 0;
+    bar.max = 100;
+    bar.value = value;
+    bar.setAttribute('aria-label', label);
+    group.append(bar, element('span', Number(value.toFixed(1)) + '%'));
+    cell.append(group);
+    return cell;
+}
+
+let historyRequest = 0;
+
+async function showHistory(device) {
+    const requestId = ++historyRequest;
+    byId('history-title').textContent = device.name + ' · 采样记录';
+    byId('history-status').textContent = '正在读取…';
+    byId('history-table').hidden = true;
+    byId('history').showModal();
+    try {
+        const response = await fetch('/api/history?id=' + encodeURIComponent(device.id), {
+            signal: AbortSignal.timeout(5000)
+        });
+        if (!response.ok) throw new Error(response.status);
+        const {samples} = await response.json();
+        if (requestId !== historyRequest) return;
+        byId('history-status').textContent = samples.length ? '' : '暂无采样记录。';
+        byId('history-table').hidden = samples.length === 0;
+        byId('history-rows').replaceChildren(...samples.map(sample => {
+            const row = document.createElement('tr');
+            row.append(element('td', formatTime.format(sample.sampled_at * 1000)),
+                metric(sample.cpu, 'CPU 使用率'), metric(sample.memory, '内存使用率'),
+                metric(sample.disk, '磁盘使用率'));
+            return row;
+        }));
+    } catch {
+        if (requestId === historyRequest) byId('history-status').textContent = '暂时无法读取采样记录。';
+    }
+}
+
+function render() {
+    if (!devices) return;
+    const online = devices.filter(device => device.online).length;
+    byId('total').textContent = devices.length;
+    byId('online').textContent = online;
+    byId('offline').textContent = devices.length - online;
+
+    const query = byId('search').value.trim().toLowerCase();
+    const filter = byId('filter').value;
+    const matches = devices.filter(device =>
+        [device.name, device.os, device.id].some(value => value.toLowerCase().includes(query)) &&
+        (filter === 'all' || device.online === (filter === 'online'))
+    );
+    byId('table').hidden = matches.length === 0;
+    byId('empty').hidden = matches.length !== 0;
+    byId('empty').textContent = devices.length ? '没有符合筛选条件的设备。' : '暂无设备。启动采集程序后，设备会自动显示。';
+    byId('rows').replaceChildren(...matches.map(device => {
+        const row = document.createElement('tr');
+        const name = element('td', device.name, 'device');
+        name.append(element('span', device.os, 'detail'));
+        const history = element('td', '');
+        const button = element('button', '查看');
+        button.setAttribute('aria-label', '查看 ' + device.name + ' 的采样记录');
+        button.addEventListener('click', () => showHistory(device));
+        history.append(button);
+        row.append(
+            name,
+            element('td', device.online ? '在线' : '离线', device.online ? 'online' : 'offline'),
+            metric(device.cpu, 'CPU 使用率'),
+            metric(device.memory, '内存使用率'),
+            metric(device.disk, '磁盘使用率'),
+            element('td', formatTime.format(device.seen * 1000), 'muted'), history
+        );
+        return row;
+    }));
+}
+
+async function refresh() {
+    try {
+        const response = await fetch('/api/devices', {signal: AbortSignal.timeout(5000)});
+        if (!response.ok) throw new Error(response.status);
+        ({devices} = await response.json());
+        render();
+        byId('sync').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN');
+    } catch {
+        byId('sync').textContent = devices ? '连接中断 · 显示上次读取的状态' : '无法连接 · 正在重试';
+        if (!devices) byId('empty').textContent = '暂时无法读取设备列表。';
+    } finally {
+        setTimeout(refresh, 5000);
+    }
+}
+byId('search').addEventListener('input', render);
+byId('filter').addEventListener('change', render);
+refresh();
+</script>
+</html>
