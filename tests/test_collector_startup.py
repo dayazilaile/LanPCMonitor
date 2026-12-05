@@ -36,6 +36,36 @@ class StartupTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'tkinter'):
                 launcher.main()
 
+    def test_direct_server_survives_ascii_console(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with socket.socket() as candidate:
+                candidate.bind(('127.0.0.1', 0))
+                port = candidate.getsockname()[1]
+            environment = dict(os.environ, MONITOR_TOKEN='fixture-token', MONITOR_PASSWORD='fixture-password',
+                               PYTHONIOENCODING='ascii')
+            server = subprocess.Popen([sys.executable, str(launcher.ROOT / 'server.py'), '--port', str(port),
+                                       '--db', str(Path(directory) / 'test.sqlite3')],
+                                      env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                opener = build_opener(ProxyHandler({}))
+                auth = 'Basic ' + base64.b64encode(b'admin:fixture-password').decode()
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    self.assertIsNone(server.poll(), 'source server exited under ASCII console encoding')
+                    try:
+                        with opener.open(Request(f'http://127.0.0.1:{port}/api/devices',
+                                                 headers={'Authorization': auth}), timeout=1) as response:
+                            self.assertEqual(json.load(response), {'devices': []})
+                        self.assertIn('看板已监听', server.stdout.readline().decode('utf-8'))
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+                else:
+                    self.fail('source server did not become ready')
+            finally:
+                server.terminate()
+                server.communicate(timeout=5)
+
     def test_server_entry_mode_authenticates_without_opening_gui(self):
         with tempfile.TemporaryDirectory() as directory:
             with socket.socket() as candidate:

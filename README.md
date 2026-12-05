@@ -10,10 +10,10 @@
 
 需要 Python 3.10 或更新版本。看板使用 SQLite，保存每台设备最近一次上报的数据。启动服务的目录应有数据库文件的写入权限。
 
-## Windows 看板启动（v0.2.0）
+## Windows 看板启动（v0.2.1）
 
-1. 在最新版本页面下载 `LanPCMonitor-Collector-Windows-v0.2.0.zip`，选择“全部解压”。
-2. 进入解压得到的 `LanPCMonitor-Collector-v0.2.0` 文件夹，双击 `LanPCMonitor-Collector.exe`。
+1. 在最新版本页面下载 `LanPCMonitor-Collector-Windows-v0.2.1.zip`，选择“全部解压”。
+2. 进入解压得到的 `LanPCMonitor-Collector-v0.2.1` 文件夹，双击 `LanPCMonitor-Collector.exe`。
 3. 在弹出的设置窗口填写上报令牌、看板密码和端口，点击“保存并启动”。令牌可点击“随机生成”，采集端使用相同令牌。
 4. 服务就绪后自动打开浏览器，使用用户名 `admin` 和设置的看板密码登录。默认端口为 3000。
 
@@ -65,9 +65,9 @@ python agent.py --server http://192.168.1.20:3000 --id office-01 --name "办公�
 
 ## Windows 64 位采集端与安装
 
-先更新控制端到 v0.2.0，再在需要监控的电脑上更新采集端。旧采集端上报仍能显示基础指标，升级后可查看完整资料。
+先停止旧控制端和采集端，再更新两端到 v0.2.1。旧采集端上报仍能显示基础指标，升级后可查看完整资料。
 
-1. 从最新版本页面下载 `LanPCMonitor-Agent-Windows-v0.2.0.zip` 并完整解压。
+1. 从最新版本页面下载 `LanPCMonitor-Agent-Windows-v0.2.1.zip` 并完整解压。
 2. 双击 `LanPCMonitor.exe`，在设置窗口填入主控地址、相同的上报令牌和设备名称。
 3. 点击“保存并采集”立即运行，或点击“安装并登录自启”将程序复制到当前用户目录并设置自启。
 4. 关闭或最小化窗口会收起到右下角托盘。双击托盘图标可恢复设置，右键可打开控制端网页或退出采集端。

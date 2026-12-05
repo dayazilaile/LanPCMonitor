@@ -6,6 +6,7 @@ import os
 import secrets
 import socket
 import sqlite3
+import sys
 import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -152,6 +153,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    # The source entry point also runs on Windows systems with a non-Unicode console encoding.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description="运行局域网电脑状态监控收集端（LanPCMonitor）")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=3000)
