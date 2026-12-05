@@ -131,6 +131,11 @@ class WindowFlowTests(unittest.TestCase):
         self.assertEqual(self.app.token.get(), 'fixture-monitor-token')
         self.assertEqual(self.app.password.get(), 'fixture-monitor-password')
         self.assertEqual(self.app.port_text.get(), str(port))
+        self.app.start_button.invoke()
+        self.wait_until(lambda: self.app.ready)
+        self.assertEqual(self.open_browser.call_count, 2)
+        self.app.stop_button.invoke()
+        self.wait_until(lambda: self.app.process is None)
 
     def test_occupied_port_reports_failure_and_allows_retry(self):
         with socket.socket() as occupied:

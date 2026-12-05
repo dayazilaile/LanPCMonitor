@@ -10,10 +10,10 @@
 
 需要 Python 3.10 或更新版本。看板使用 SQLite，保存每台设备最近一次上报的数据。启动服务的目录应有数据库文件的写入权限。
 
-## Windows 看板启动（v0.1.3）
+## Windows 看板启动（v0.1.4）
 
-1. 在最新版本页面下载 `LanPCMonitor-Collector-Windows-v0.1.3.zip`，选择“全部解压”。
-2. 进入解压得到的 `LanPCMonitor-Collector-v0.1.3` 文件夹，双击 `LanPCMonitor-Collector.exe`。
+1. 在最新版本页面下载 `LanPCMonitor-Collector-Windows-v0.1.4.zip`，选择“全部解压”。
+2. 进入解压得到的 `LanPCMonitor-Collector-v0.1.4` 文件夹，双击 `LanPCMonitor-Collector.exe`。
 3. 在弹出的设置窗口填写上报令牌、看板密码和端口，点击“保存并启动”。令牌可点击“随机生成”，采集端使用相同令牌。
 4. 服务就绪后自动打开浏览器，使用用户名 `admin` 和设置的看板密码登录。默认端口为 3000。
 
