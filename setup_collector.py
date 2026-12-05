@@ -1,0 +1,288 @@
+"""Windows settings dialog and process launcher for the LanPCMonitor collector."""
+import base64
+import ctypes
+from ctypes import wintypes
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+import tkinter as tk
+from tkinter import messagebox, ttk
+from urllib.request import ProxyHandler, Request, build_opener
+import webbrowser
+
+ROOT = Path(__file__).resolve().parent
+
+
+class DataBlob(ctypes.Structure):
+    _fields_ = [('size', wintypes.DWORD), ('data', ctypes.POINTER(ctypes.c_ubyte))]
+
+
+def crypt_bytes(value, decrypt=False):
+    """DPAPI encrypts credentials for the currently logged-in Windows account."""
+    if sys.platform != 'win32':
+        raise OSError('保存配置需要 Windows 的用户加密服务。')
+    crypt32 = ctypes.WinDLL('crypt32', use_last_error=True)
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    blob_pointer = ctypes.POINTER(DataBlob)
+    crypt32.CryptProtectData.argtypes = [blob_pointer, wintypes.LPCWSTR, blob_pointer,
+                                        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, blob_pointer]
+    crypt32.CryptUnprotectData.argtypes = [blob_pointer, ctypes.c_void_p, blob_pointer,
+                                          ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, blob_pointer]
+    crypt32.CryptProtectData.restype = wintypes.BOOL
+    crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    buffer = (ctypes.c_ubyte * len(value)).from_buffer_copy(value)
+    source = DataBlob(len(value), buffer)
+    output = DataBlob()
+    operation = crypt32.CryptUnprotectData if decrypt else crypt32.CryptProtectData
+    # CRYPTPROTECT_UI_FORBIDDEN avoids OS prompts while the settings window is open.
+    if not operation(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(output)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return ctypes.string_at(output.data, output.size)
+    finally:
+        kernel32.LocalFree(ctypes.cast(output.data, ctypes.c_void_p))
+
+
+def settings_directory():
+    local = os.environ.get('LOCALAPPDATA')
+    base = Path(local) if local else Path.home() / 'AppData' / 'Local'
+    return base / 'LanPCMonitor'
+
+
+def validate_settings(token, password, port):
+    if not token or not token.isascii() or any(ord(char) < 32 or ord(char) == 127 for char in token):
+        raise ValueError('请输入上报令牌，使用可显示的英文、数字或 ASCII 符号。')
+    if not password:
+        raise ValueError('请输入看板登录密码。')
+    try:
+        number = int(port)
+    except (TypeError, ValueError):
+        raise ValueError('端口须为 1 到 65535 之间的整数。') from None
+    if not 1 <= number <= 65535:
+        raise ValueError('端口须为 1 到 65535 之间的整数。')
+    return {'token': token, 'password': password, 'port': number}
+
+
+def save_settings(path, settings):
+    credentials = json.dumps({'token': settings['token'], 'password': settings['password']}).encode()
+    encrypted = base64.b64encode(crypt_bytes(credentials)).decode('ascii')
+    content = json.dumps({'version': 1, 'port': settings['port'], 'credentials': encrypted}, indent=2)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent,
+                                         prefix='.collector-', delete=False) as output:
+            temporary = Path(output.name)
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary and temporary.exists():
+            temporary.unlink()
+
+
+def load_settings(path):
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if data.get('version') != 1:
+        raise ValueError('配置文件版本无效。')
+    credentials = crypt_bytes(base64.b64decode(data['credentials'], validate=True), decrypt=True)
+    secrets_data = json.loads(credentials)
+    return validate_settings(secrets_data['token'], secrets_data['password'], data['port'])
+
+
+class CollectorWindow:
+    def __init__(self, root, project_dir=ROOT, config_path=None):
+        self.root = root
+        self.project_dir = Path(project_dir)
+        self.config_path = config_path or settings_directory() / 'collector-settings.json'
+        self.log_path = self.config_path.parent / 'collector.log'
+        self.process = None
+        self.log = None
+        self.ready = False
+        self.stopping = False
+        self.closing = False
+        self.deadline = 0
+        self.port = 3000
+        self.auth = b''
+        self.opener = build_opener(ProxyHandler({}))
+        self.token = tk.StringVar(value=os.getenv('MONITOR_TOKEN', ''))
+        self.password = tk.StringVar(value=os.getenv('MONITOR_PASSWORD', ''))
+        self.port_text = tk.StringVar(value='3000')
+        self.visible = tk.BooleanVar(value=False)
+        self.status = tk.StringVar(value='填写配置后，点击“保存并启动”。')
+        root.title('LanPCMonitor · 看板设置')
+        root.minsize(570, 410)
+        root.protocol('WM_DELETE_WINDOW', self.close)
+        self.build_form()
+        if self.config_path.exists():
+            try:
+                settings = load_settings(self.config_path)
+                self.token.set(settings['token'])
+                self.password.set(settings['password'])
+                self.port_text.set(str(settings['port']))
+                self.status.set('已读取保存的配置，点击“保存并启动”即可运行。')
+            except (OSError, ValueError, KeyError, TypeError):
+                self.status.set('原配置读取失败，请重新填写。成功保存后会更新配置文件。')
+
+    def build_form(self):
+        frame = ttk.Frame(self.root, padding=24)
+        frame.pack(fill='both', expand=True)
+        frame.columnconfigure(1, weight=1)
+        ttk.Label(frame, text='启动电脑状态看板', font=('Microsoft YaHei UI', 17, 'bold')).grid(
+            row=0, column=0, columnspan=3, sticky='w', pady=(0, 10))
+        ttk.Label(frame, text='设置完成后自动打开浏览器。看板用户名为 admin。').grid(
+            row=1, column=0, columnspan=3, sticky='w', pady=(0, 18))
+        ttk.Label(frame, text='上报令牌').grid(row=2, column=0, sticky='w', padx=(0, 16))
+        self.token_entry = ttk.Entry(frame, textvariable=self.token, show='*')
+        self.token_entry.grid(row=2, column=1, sticky='ew', pady=7)
+        self.generate_button = ttk.Button(frame, text='随机生成', command=lambda: self.token.set(secrets.token_urlsafe(32)))
+        self.generate_button.grid(row=2, column=2, padx=(10, 0))
+        ttk.Label(frame, text='采集端需要填写与这里相同的令牌。', foreground='#666666').grid(
+            row=3, column=1, columnspan=2, sticky='w')
+        ttk.Label(frame, text='看板密码').grid(row=4, column=0, sticky='w', padx=(0, 16))
+        self.password_entry = ttk.Entry(frame, textvariable=self.password, show='*')
+        self.password_entry.grid(row=4, column=1, columnspan=2, sticky='ew', pady=7)
+        ttk.Label(frame, text='服务端口').grid(row=5, column=0, sticky='w', padx=(0, 16))
+        self.port_entry = ttk.Entry(frame, textvariable=self.port_text, width=10)
+        self.port_entry.grid(row=5, column=1, sticky='w', pady=7)
+        ttk.Checkbutton(frame, text='显示令牌和密码', variable=self.visible, command=self.show_secrets).grid(
+            row=6, column=1, columnspan=2, sticky='w', pady=7)
+        ttk.Label(frame, textvariable=self.status, wraplength=510).grid(
+            row=7, column=0, columnspan=3, sticky='w', pady=(12, 16))
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=8, column=0, columnspan=3, sticky='w')
+        self.start_button = ttk.Button(buttons, text='保存并启动', command=self.start)
+        self.start_button.pack(side='left', padx=(0, 10))
+        self.stop_button = ttk.Button(buttons, text='停止服务', state='disabled', command=self.stop)
+        self.stop_button.pack(side='left', padx=(0, 10))
+        self.open_button = ttk.Button(buttons, text='打开看板', state='disabled', command=self.open_dashboard)
+        self.open_button.pack(side='left')
+        ttk.Label(frame, text='配置加密保存在当前 Windows 用户目录。保持此窗口开启以运行服务。',
+                  foreground='#666666', wraplength=510).grid(row=9, column=0, columnspan=3, sticky='w', pady=(18, 0))
+        self.entries = [self.token_entry, self.password_entry, self.port_entry, self.generate_button]
+
+    def show_secrets(self):
+        mask = '' if self.visible.get() else '*'
+        self.token_entry.configure(show=mask)
+        self.password_entry.configure(show=mask)
+
+    def start(self):
+        if self.process is not None:
+            return
+        try:
+            settings = validate_settings(self.token.get(), self.password.get(), self.port_text.get())
+            if not (self.project_dir / 'server.py').is_file() or not (self.project_dir / 'dashboard.html').is_file():
+                raise ValueError('请把启动脚本放在 server.py 和 dashboard.html 所在的文件夹。')
+            self.page = (self.project_dir / 'dashboard.html').read_bytes()
+            save_settings(self.config_path, settings)
+            environment = os.environ.copy()
+            environment.update(MONITOR_TOKEN=settings['token'], MONITOR_PASSWORD=settings['password'],
+                               PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
+            self.log = self.log_path.open('a', encoding='utf-8')
+            self.log.write('\n--- Collector starting ---\n')
+            self.log.flush()
+            executable = Path(sys.executable)
+            if executable.name.lower() == 'pythonw.exe':
+                executable = executable.with_name('python.exe')
+            self.process = subprocess.Popen(
+                [str(executable), str(self.project_dir / 'server.py'), '--host', '0.0.0.0', '--port', str(settings['port'])],
+                cwd=self.project_dir, env=environment, stdin=subprocess.DEVNULL,
+                stdout=self.log, stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0)
+        except (OSError, ValueError) as error:
+            if self.log:
+                self.log.close()
+                self.log = None
+            messagebox.showerror('启动失败', str(error), parent=self.root)
+            return
+        self.port = settings['port']
+        self.auth = b'Basic ' + base64.b64encode(('admin:' + settings['password']).encode())
+        self.ready = False
+        self.stopping = False
+        self.deadline = time.monotonic() + 10
+        self.start_button.configure(state='disabled')
+        self.stop_button.configure(state='normal')
+        for entry in self.entries:
+            entry.configure(state='disabled')
+        self.status.set('配置已保存，正在启动看板…')
+        self.root.after(150, self.poll)
+
+    def poll(self):
+        if self.process is None:
+            return
+        code = self.process.poll()
+        if code is not None:
+            self.process = None
+            if self.log:
+                self.log.close()
+                self.log = None
+            self.start_button.configure(state='normal')
+            self.stop_button.configure(state='disabled')
+            self.open_button.configure(state='disabled')
+            for entry in self.entries:
+                entry.configure(state='normal')
+            if self.stopping:
+                self.status.set('服务已停止，配置已保留。')
+            else:
+                self.status.set(f'服务已退出（代码 {code}）。请检查端口占用或日志文件。')
+                messagebox.showerror('服务已退出', f'服务启动失败或意外退出。\n可检查端口是否占用。\n日志文件\n{self.log_path}', parent=self.root)
+            if self.closing:
+                self.root.destroy()
+            return
+        if self.stopping:
+            if time.monotonic() > self.deadline:
+                self.process.kill()
+        elif not self.ready:
+            request = Request(f'http://127.0.0.1:{self.port}/',
+                              headers={'Authorization': self.auth.decode('ascii')})
+            try:
+                with self.opener.open(request, timeout=0.2) as response:
+                    self.ready = response.read(len(self.page) + 1) == self.page
+            except (OSError, ValueError):
+                pass
+            if self.ready:
+                self.status.set(f'运行中 · http://127.0.0.1:{self.port} · 用户名 admin')
+                self.open_button.configure(state='normal')
+                self.open_dashboard()
+            elif time.monotonic() > self.deadline:
+                self.status.set(f'服务仍在运行，可检查日志\n{self.log_path}')
+        self.root.after(250, self.poll)
+
+    def open_dashboard(self):
+        webbrowser.open(f'http://127.0.0.1:{self.port}')
+
+    def stop(self):
+        if self.process is not None and not self.stopping:
+            self.stopping = True
+            self.deadline = time.monotonic() + 3
+            self.status.set('正在停止服务…')
+            self.stop_button.configure(state='disabled')
+            self.open_button.configure(state='disabled')
+            self.process.terminate()
+
+    def close(self):
+        if self.process is not None:
+            if not messagebox.askyesno('关闭看板', '关闭设置窗口会停止看板服务，是否关闭？', parent=self.root):
+                return
+            self.closing = True
+            self.stop()
+        else:
+            self.root.destroy()
+
+
+def main():
+    root = tk.Tk()
+    CollectorWindow(root)
+    root.mainloop()
+
+
+if __name__ == '__main__':
+    main()

@@ -9,6 +9,16 @@
 
 需要 Python 3.10 或更新版本。看板使用 SQLite，保存每台设备最近一次上报的数据。启动服务的目录应有数据库文件的写入权限。
 
+## Windows 设置窗口启动
+
+在 Windows 看板电脑下载收集端压缩包并完整解压，双击 `start-collector.bat`。需要已安装包含 tkinter 的 Python 3.10 或更新版本，Python 官方 Windows 安装程序默认包含该组件。
+
+在弹出的窗口填写上报令牌、看板密码和端口。上报令牌可点击“随机生成”，采集端填写与这里相同的令牌。点击“保存并启动”会自动设置服务进程的环境变量，并在服务可访问后打开浏览器。看板登录用户名为 `admin`，密码为窗口中填写的看板密码。
+
+配置使用 Windows DPAPI 加密保存到 `%LOCALAPPDATA%\LanPCMonitor\collector-settings.json`，再次打开会自动填入，点击“保存并启动”即可运行。原有数据库继续保存在 `server.py` 所在目录，日志保存在 `%LOCALAPPDATA%\LanPCMonitor\collector.log`。运行期间保持设置窗口开启，点击“停止服务”后可以修改配置并重新启动。关闭窗口时会提示停止本窗口启动的服务。
+
+看板默认端口为 3000，其他设备使用看板电脑的局域网 IP 和设置的端口访问。Windows 防火墙提示时允许专用网络通信。
+
 ## 启动看板
 
 在看板电脑进入项目目录。分别设置强随机的上报令牌和看板密码，例如用 `python -c "import secrets; print(secrets.token_urlsafe(32))"` 生成。以下占位符须替换为实际值。
