@@ -1,21 +1,20 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -30,14 +29,15 @@ type config struct {
 }
 
 type sample struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	OS        string  `json:"os"`
-	CPU       float64 `json:"cpu"`
-	Memory    float64 `json:"memory"`
-	Disk      float64 `json:"disk"`
-	SampleID  string  `json:"sample_id"`
-	SampledAt float64 `json:"sampled_at"`
+	ID        string         `json:"id"`
+	Name      string         `json:"name"`
+	OS        string         `json:"os"`
+	CPU       float64        `json:"cpu"`
+	Memory    float64        `json:"memory"`
+	Disk      float64        `json:"disk"`
+	SampleID  string         `json:"sample_id"`
+	SampledAt float64        `json:"sampled_at"`
+	Details   *deviceDetails `json:"details,omitempty"`
 }
 
 type memoryStatus struct {
@@ -124,7 +124,7 @@ func store(queue string, record sample) error {
 	return os.Rename(file.Name(), filepath.Join(queue, name))
 }
 
-func upload(client *http.Client, c config, queue string) (int, error) {
+func upload(ctx context.Context, client *http.Client, c config, queue string) (int, error) {
 	files, err := os.ReadDir(queue)
 	if err != nil {
 		return 0, err
@@ -153,7 +153,7 @@ func upload(client *http.Client, c config, queue string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	req, err := http.NewRequest(http.MethodPost, c.Server+"/api/reports", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Server+"/api/reports", bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
@@ -187,116 +187,76 @@ func validate(c *config) error {
 	address, err := url.Parse(c.Server)
 	if err != nil || address.Hostname() == "" || (address.Scheme != "http" && address.Scheme != "https") ||
 		address.User != nil || address.Path != "" || address.RawQuery != "" || address.Fragment != "" {
-		return errors.New("invalid server address; enter an IP:port or http(s)://host:port")
+		return errors.New("主控地址无效，请填写 IP:端口，或 http(s)://地址:端口")
 	}
 	if address.Port() == "" && address.Scheme == "http" {
 		c.Server += ":3000"
 	}
 	for _, field := range []string{c.ID, c.Name} {
 		if strings.TrimSpace(field) != field || field == "" || utf8.RuneCountInString(field) > 128 {
-			return errors.New("device ID and name must contain 1–128 characters with no surrounding spaces")
+			return errors.New("设备 ID 和名称须为 1 到 128 个字符，首尾不能有空格")
 		}
 	}
 	if c.Token == "" || strings.IndexFunc(c.Token, func(r rune) bool { return r <= ' ' || r >= 127 }) >= 0 {
-		return errors.New("enter the reporting token from the dashboard server")
+		return errors.New("请输入控制端设置的上报令牌（英文、数字或符号，无空格）")
 	}
 	return nil
 }
 
-func loadConfig(path string, configure, background bool) (config, error) {
-	var c config
-	data, err := os.ReadFile(path)
-	if err == nil {
-		if err := json.Unmarshal(data, &c); err != nil {
-			return c, err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return c, err
-	}
-	if !configure && (err == nil || background) {
-		return c, validate(&c)
-	}
-	if c.ID == "" {
-		c.ID, err = os.Hostname()
-		if err != nil {
-			return c, err
-		}
-		c.Name = c.ID
-	}
-	reader := bufio.NewReader(os.Stdin)
-	fmt.Print("Dashboard IP or URL (example: 192.168.1.20:3000): ")
-	address, err := reader.ReadString('\n')
-	if err != nil {
-		return c, err
-	}
-	fmt.Print("Reporting token: ")
-	token, err := reader.ReadString('\n')
-	if err != nil {
-		return c, err
-	}
-	c.Server, c.Token = strings.TrimSpace(address), strings.TrimSpace(token)
-	if err := validate(&c); err != nil {
-		return c, err
-	}
-	data, err = json.MarshalIndent(c, "", "  ")
-	if err != nil {
-		return c, err
-	}
-	return c, os.WriteFile(path, data, 0600)
-}
-
-func run() error {
-	dataDir := flag.String("data", filepath.Join(os.Getenv("LOCALAPPDATA"), "DeviceMonitor"), "configuration and queue directory")
-	configure := flag.Bool("configure", false, "edit the dashboard address and token")
-	background := flag.Bool("background", false, "start using saved configuration without prompting")
-	flag.Parse()
-	if err := os.MkdirAll(*dataDir, 0700); err != nil {
-		return err
-	}
-	c, err := loadConfig(filepath.Join(*dataDir, "config.json"), *configure, *background)
-	if err != nil {
-		return err
-	}
-	if *configure {
-		fmt.Println("Configuration saved.")
-		return nil
-	}
-	queue := filepath.Join(*dataDir, "queue")
+func collectAndUpload(ctx context.Context, c config, dataDir string, status func(string)) {
+	queue := filepath.Join(dataDir, "queue")
 	if err := os.MkdirAll(queue, 0700); err != nil {
-		return err
+		status("本机队列创建失败：" + err.Error())
+		return
 	}
 	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
+	var uploadWorker sync.WaitGroup
+	uploadWorker.Add(1)
 	go func() {
-		for {
-			count, err := upload(client, c, queue)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "Upload deferred; queued samples will be retried:", err)
+		defer uploadWorker.Done()
+		for ctx.Err() == nil {
+			count, err := upload(ctx, client, c, queue)
+			if err != nil && ctx.Err() == nil {
+				status("连接暂不可用，记录保存在本机。 " + err.Error())
 			} else if count != 0 {
-				fmt.Println("Uploaded " + strconv.Itoa(count) + " sample(s).")
+				status(fmt.Sprintf("已上传 %d 条记录 · %s", count, time.Now().Format("15:04:05")))
 				continue
 			}
-			time.Sleep(5 * time.Second)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
 		}
 	}()
-	fmt.Println("LanPCMonitor - Collecting status every 15 seconds. Queue:", queue)
-	for {
+	defer uploadWorker.Wait()
+	hardware := readInventory(ctx)
+	for ctx.Err() == nil {
 		start := time.Now()
 		record, err := collect(c)
+		if ctx.Err() != nil {
+			return
+		}
 		if err == nil {
+			enrich(&record, hardware)
 			err = store(queue, record)
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "Could not save sample:", err)
+			status("采样保存失败：" + err.Error())
 		}
-		time.Sleep(time.Until(start.Add(15 * time.Second)))
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Until(start.Add(15 * time.Second))):
+		}
 	}
 }
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	if err := runApplication(); err != nil {
+		showError(err.Error())
 		os.Exit(1)
 	}
 }

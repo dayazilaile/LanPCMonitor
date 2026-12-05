@@ -12,8 +12,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from device_details import read_details
+
 ROOT = Path(__file__).resolve().parent
-MAX_BODY = 131072
+MAX_BODY = 2097152
 MAX_BATCH = 100
 
 
@@ -31,6 +33,8 @@ def read_report(report):
         if type(value) not in (int, float) or not 0 <= value <= 100:
             raise ValueError
         result[key] = value
+    if "details" in report:
+        result["details"] = read_details(report["details"])
     return result
 
 

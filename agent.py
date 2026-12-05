@@ -18,6 +18,35 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def collect_details():
+    memory = psutil.virtual_memory()
+    details = {
+        "hostname": socket.gethostname(), "architecture": platform.machine(),
+        "cpu_model": platform.processor(), "cpu_cores": psutil.cpu_count(logical=False) or 0,
+        "cpu_threads": psutil.cpu_count() or 0, "memory_total": memory.total, "memory_used": memory.total - memory.available,
+        "uptime_seconds": max(0, time.time() - psutil.boot_time()), "boot_time": psutil.boot_time(),
+        "agent_version": "0.2.0", "disks": [], "networks": [],
+    }
+    for partition in psutil.disk_partitions():
+        try:
+            usage = psutil.disk_usage(partition.mountpoint)
+            details["disks"].append({
+                "path": partition.mountpoint, "fstype": partition.fstype,
+                "total_bytes": usage.total, "free_bytes": usage.free, "used_percent": usage.percent,
+            })
+        except OSError:
+            continue
+    for name, addresses in psutil.net_if_addrs().items():
+        ipv4 = [address.address for address in addresses if address.family == socket.AF_INET
+                and not address.address.startswith("127.")]
+        if ipv4:
+            mac = next((address.address for address in addresses if address.family == psutil.AF_LINK), "")
+            details["networks"].append({"name": name, "mac": mac, "ipv4": ipv4[:16]})
+    details["disks"] = details["disks"][:32]
+    details["networks"] = details["networks"][:64]
+    return details
+
+
 def main():
     parser = argparse.ArgumentParser(description="局域网电脑状态监控采集端（LanPCMonitor）")
     parser.add_argument("--server", required=True, help="看板服务地址，例如 http://192.168.1.20:3000")
@@ -46,6 +75,7 @@ def main():
                 "cpu": psutil.cpu_percent(interval=1),
                 "memory": psutil.virtual_memory().percent,
                 "disk": psutil.disk_usage(args.disk).percent,
+                "details": collect_details(),
             }
             request = Request(endpoint, json.dumps(report).encode(), {
                 "Content-Type": "application/json",

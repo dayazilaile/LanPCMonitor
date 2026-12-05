@@ -21,6 +21,9 @@ except ImportError as error:
     TK_IMPORT_ERROR = error
 from urllib.request import ProxyHandler, Request, build_opener
 import webbrowser
+import queue
+
+from windows_tray import WindowsTray
 
 FROZEN = getattr(sys, 'frozen', False)
 ROOT = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
@@ -133,7 +136,11 @@ class CollectorWindow:
         root.title(f'LanPCMonitor v{APP_VERSION} · 电脑状态监控')
         root.minsize(570, 410)
         root.protocol('WM_DELETE_WINDOW', self.close)
+        self.tray = WindowsTray("LanPCMonitor · 控制端")
+        self.root.bind("<Unmap>", self.on_minimize)
+        self.root.bind("<Destroy>", lambda event: self.tray.close() if event.widget == self.root else None)
         self.build_form()
+        self.root.after(250, self.poll_tray)
         if self.config_path.exists():
             try:
                 settings = load_settings(self.config_path)
@@ -177,7 +184,8 @@ class CollectorWindow:
         self.stop_button.pack(side='left', padx=(0, 10))
         self.open_button = ttk.Button(buttons, text='打开看板', state='disabled', command=self.open_dashboard)
         self.open_button.pack(side='left')
-        ttk.Label(frame, text='配置加密保存在当前 Windows 用户目录。保持此窗口开启以运行服务。',
+        ttk.Button(buttons, text='退出控制端', command=self.request_exit).pack(side='left', padx=(10, 0))
+        ttk.Label(frame, text='配置保存在当前用户目录。关闭或最小化窗口可收起到托盘，右键托盘图标可退出。',
                   foreground='#666666', wraplength=510).grid(row=9, column=0, columnspan=3, sticky='w', pady=(18, 0))
         self.entries = [self.token_entry, self.password_entry, self.port_entry, self.generate_button]
 
@@ -251,7 +259,7 @@ class CollectorWindow:
                 self.status.set(f'服务已退出（代码 {code}）。请检查端口占用或日志文件。')
                 messagebox.showerror('服务已退出', f'服务启动失败或意外退出。\n可检查端口是否占用。\n日志文件\n{self.log_path}', parent=self.root)
             if self.closing:
-                self.root.destroy()
+                self.destroy()
             return
         if self.stopping:
             if time.monotonic() > self.deadline:
@@ -284,14 +292,57 @@ class CollectorWindow:
             self.open_button.configure(state='disabled')
             self.process.terminate()
 
+    def restore(self):
+        self.root.deiconify()
+        self.root.lift()
+
+    def hide(self):
+        if self.tray.available:
+            self.root.withdraw()
+        else:
+            self.root.deiconify()
+            self.status.set("托盘暂不可用，请保留设置窗口或使用最小化。")
+
+    def on_minimize(self, event):
+        if event.widget == self.root and self.root.state() == "iconic" and self.tray.available:
+            self.root.after_idle(self.hide)
+
+    def poll_tray(self):
+        try:
+            while True:
+                command = self.tray.commands.get_nowait()
+                if command == 1:
+                    self.restore()
+                elif command == 2:
+                    if self.ready and self.process is not None:
+                        self.open_dashboard()
+                elif command == 3:
+                    self.restore()
+                    self.request_exit()
+                    if self.process is None:
+                        return
+        except queue.Empty:
+            pass
+        self.root.after(250, self.poll_tray)
+
+    def destroy(self):
+        self.tray.close()
+        self.root.destroy()
+
     def close(self):
+        if self.process is not None and self.tray.available:
+            self.hide()
+        else:
+            self.request_exit()
+
+    def request_exit(self):
         if self.process is not None:
             if not messagebox.askyesno('关闭看板', '关闭设置窗口会停止看板服务，是否关闭？', parent=self.root):
                 return
             self.closing = True
             self.stop()
         else:
-            self.root.destroy()
+            self.destroy()
 
 
 def report_startup_error(error, error_trace=None):

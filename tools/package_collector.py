@@ -16,7 +16,7 @@ def main():
         raise RuntimeError('Git tag and VERSION do not match')
     source = ROOT / 'downloads' / 'LanPCMonitor-Collector.zip'
     with zipfile.ZipFile(source, 'w', zipfile.ZIP_DEFLATED) as archive:
-        for name in ['server.py', 'dashboard.html', 'setup_collector.py', 'start-collector.bat', 'README.md', 'VERSION']:
+        for name in ['server.py', 'dashboard.html', 'setup_collector.py', 'device_details.py', 'windows_tray.py', 'start-collector.bat', 'README.md', 'VERSION']:
             data = (ROOT / name).read_bytes()
             if name.endswith('.bat'):
                 data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
@@ -37,7 +37,7 @@ def main():
 3. 看板登录用户名为 admin，密码为你刚设置的密码。
 
 此包已包含 Python 和窗口运行库，保留 _internal 文件夹。
-采集端使用同一个上报令牌。保持设置窗口开启以运行看板服务。
+采集端使用同一个上报令牌。关闭或最小化设置窗口可收起到右下角托盘，右键托盘图标可打开窗口或退出服务。
 默认端口为 3000，其他电脑使用看板电脑的局域网 IP 访问。
 Windows 防火墙提示时允许专用网络通信。
 
@@ -53,6 +53,13 @@ Windows 防火墙提示时允许专用网络通信。
     with zipfile.ZipFile(target) as archive:
         assert archive.testzip() is None
     print(target)
+    agent = ROOT / 'dist' / f'LanPCMonitor-Agent-Windows-v{version}.zip'
+    with zipfile.ZipFile(agent, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.write(ROOT / 'dist' / 'LanPCMonitor.exe', 'LanPCMonitor.exe')
+        for name in ['install-agent.bat', 'install.ps1']:
+            archive.writestr(name, (ROOT / 'windows-agent' / name).read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
+        archive.write(ROOT / 'README.md', 'README.md')
+    print(agent)
 
 
 if __name__ == '__main__':
