@@ -95,15 +95,35 @@ dialog{width:min(1180px,96vw)}
 </div>
 <p id="legacy-notice" class="notice" hidden>升级该电脑上的采集端后可显示更多信息。硬件或系统未提供的字段显示“未上报”。</p>
 </div>
-<div class="dialog-actions"><button id="assist-button" class="primary">网页远程协助</button><button id="remote-button">Windows 远程桌面</button></div>
+<div class="dialog-actions"><button id="remote-button" class="primary">远程连接</button></div>
 </dialog>
 <dialog id="remote-dialog">
-<header><h2>远程桌面连接</h2><form method="dialog"><button>关闭</button></form></header>
-<p>在 Windows 电脑上下载并打开连接文件，输入被控电脑的 Windows 账号和密码。</p>
-<p class="notice">被控电脑须支持并已启用 Windows 远程桌面，且账号具有远程登录权限。Windows 家庭版通常无法作为远程桌面主机。手机需使用支持 RDP 的客户端打开连接文件。</p>
-<label for="remote-address">被控电脑 IP</label> <select id="remote-address"></select>
-<p id="remote-status" class="notice"></p>
-<button id="remote-download" class="primary">下载远程桌面连接文件</button>
+<header><h2>远程连接</h2><form method="dialog"><button>关闭</button></form></header>
+<section class="panel">
+<h3>网页远程协助</h3>
+<p id="remote-assist-status" class="notice" role="status"></p>
+<button id="assist-button" type="button" class="primary" disabled>请求查看并操作桌面</button>
+<p class="notice">对方确认后即可查看当前屏幕并操作键鼠。可通过 Windows 电源菜单关机或重启，系统设置按登录账号权限操作。</p>
+</section>
+<section class="panel">
+<h3>Windows 远程桌面（RDP）</h3>
+<p id="remote-status" class="notice" role="status"></p>
+<form id="remote-rdp-form">
+<div class="filters">
+<label>目标 IP <select id="remote-address"></select></label>
+<label>端口 <input id="remote-port" type="number" min="1" max="65535" required></label>
+</div>
+<p class="notice">端口需与对方 Windows 的监听端口一致。下载后用 RDP 客户端打开，并使用对方 Windows 账号登录。</p>
+<button id="remote-download" type="submit">下载 RDP 连接文件</button>
+</form>
+</section>
+<section id="remote-wake-panel" class="panel" hidden>
+<h3>局域网唤醒</h3>
+<label>目标网卡 <select id="remote-mac"></select></label>
+<button id="remote-wake" type="button" disabled>发送开机唤醒</button>
+<p id="remote-wake-status" class="notice" role="status"></p>
+<p class="notice">需提前在被控电脑和网卡启用 Wake-on-LAN。主控需位于能收到广播的同一局域网，通常使用有线网卡。</p>
+</section>
 </dialog>
 <dialog id="assist-dialog">
 <header><div><h2>网页远程协助</h2><span id="assist-status" class="notice" role="status">正在连接…</span></div><div class="filters"><button id="assist-retry">重新请求</button><button id="assist-stop">结束协助并关闭</button></div></header>

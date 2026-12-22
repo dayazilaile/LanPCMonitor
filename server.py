@@ -114,10 +114,12 @@ class Handler(BaseHTTPRequestHandler):
             with closing(sqlite3.connect(self.server.database)) as db:
                 rows = db.execute("SELECT report, seen FROM devices ORDER BY seen DESC").fetchall()
             now = time.time()
-            self.send_json(200, {"devices": [
-                {**json.loads(report), "seen": seen, "online": now - seen < self.server.offline_after}
-                for report, seen in rows
-            ]})
+            connected = self.server.assistance.devices_status()
+            devices = [json.loads(report) | {"seen": seen, "online": now - seen < self.server.offline_after}
+                       for report, seen in rows]
+            for device in devices:
+                device["assist_connected"] = device["id"] in connected
+            self.send_json(200, {"devices": devices})
         elif path == "/api/history":
             query = parse_qs(urlsplit(self.path).query)
             device = query.get("id", [""])[0]
@@ -207,6 +209,7 @@ def main():
     parser.add_argument("--port", type=int, default=3000)
     parser.add_argument("--db", default=ROOT / "devices.sqlite3", type=Path)
     parser.add_argument("--offline-after", type=float, default=45)
+    parser.add_argument("--disable-remote", action="store_true", help="关闭网页协助与局域网唤醒")
     args = parser.parse_args()
     if not math.isfinite(args.offline_after) or args.offline_after <= 0:
         parser.error("--offline-after 必须是正数")
@@ -225,7 +228,7 @@ def main():
         """)
         db.execute("CREATE INDEX IF NOT EXISTS samples_by_time ON samples (device_id, sampled_at DESC)")
     with MonitorServer((args.host, args.port), Handler) as server:
-        server.assistance = Assistance(args.db)
+        server.assistance = Assistance(args.db, enabled=not args.disable_remote)
         server.viewer_auth = b"Basic " + base64.b64encode(f"admin:{password}".encode())
         server.agent_auth = f"Bearer {token}".encode()
         server.database = args.db

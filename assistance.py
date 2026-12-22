@@ -3,16 +3,20 @@ import base64
 from contextlib import closing
 import hashlib
 import json
-import math
 import secrets
 import sqlite3
+import socket
+import re
 import threading
 import time
 
 
 class Assistance:
-    def __init__(self, database):
+    def __init__(self, database, enabled=True):
         self.database = database
+        self.enabled = enabled
+        self.heartbeats = {}
+        self.last_wake = 0
         self.csrf = secrets.token_urlsafe(32)
         self.lock = threading.Lock()
         self.sessions = {}
@@ -31,6 +35,9 @@ class Assistance:
 
     def cleanup(self):
         now = time.monotonic()
+        for device_id, received in list(self.heartbeats.items()):
+            if now - received > 20:
+                del self.heartbeats[device_id]
         for session_id, session in list(self.sessions.items()):
             if session["deadline"] < now or now - session["created"] > 1800 or (session["state"] == "pending" and now-session["created"] > 60) or (session["state"] == "active" and now - session["agent_seen"] > 15):
                 del self.sessions[session_id]
@@ -43,9 +50,43 @@ class Assistance:
             found = db.execute("SELECT key_hash FROM assist_agents WHERE id=?", (device_id,)).fetchone()
         return bool(found and secrets.compare_digest(found[0], hashlib.sha256(key.encode()).hexdigest()))
 
+    def devices_status(self):
+        with self.lock:
+            self.cleanup()
+            return set(self.heartbeats)
+
+    def wake(self, handler, body):
+        device_id, mac = body.get("id"), body.get("mac")
+        if not isinstance(device_id, str) or not isinstance(mac, str):
+            raise ValueError("设备无效")
+        packet = wake_packet(mac)
+        with closing(sqlite3.connect(self.database)) as db:
+            device = db.execute("SELECT report, seen FROM devices WHERE id=?", (device_id,)).fetchone()
+        if not device or time.time() - device[1] < handler.server.offline_after:
+            handler.send_json(409, {"error": "只能唤醒已登记的离线电脑"})
+            return
+        details = json.loads(device[0]).get("details", {})
+        if not details.get("wake_enabled") or mac not in [nic.get("mac") for nic in details.get("networks", [])]:
+            handler.send_json(409, {"error": "请选择这台电脑此前上报的网卡"})
+            return
+        with self.lock:
+            now = time.monotonic()
+            if now - self.last_wake < 3:
+                handler.send_json(429, {"error": "请稍后再发送唤醒请求"})
+                return
+            self.last_wake = now
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+                sender.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                sender.sendto(packet, ("255.255.255.255", 9))
+        except OSError:
+            handler.send_json(503, {"error": "收集端无法向局域网发送唤醒包"})
+            return
+        handler.send_json(200, {"ok": True})
+
     def viewer_get(self, handler, path, query):
         if path == "/api/assist/token":
-            handler.send_json(200, {"csrf": self.csrf})
+            handler.send_json(200, {"csrf": self.csrf, "enabled": self.enabled})
             return True
         if path != "/api/assist/view":
             return False
@@ -69,6 +110,9 @@ class Assistance:
             handler.send_json(403, {"error": "请刷新看板后重试"})
             return
         body = self.body(handler)
+        if path == "/api/assist/wake":
+            self.wake(handler, body)
+            return
         with self.lock:
             self.cleanup()
             if path == "/api/assist/start":
@@ -78,11 +122,14 @@ class Assistance:
                 with closing(sqlite3.connect(self.database)) as db:
                     device = db.execute("SELECT report,seen FROM devices WHERE id=?", (device_id,)).fetchone()
                     paired = db.execute("SELECT id FROM assist_agents WHERE id=?", (device_id,)).fetchone()
-                if not device or time.time() - device[1] > 45:
+                if not device or time.time() - device[1] >= handler.server.offline_after:
                     handler.send_json(409, {"error": "设备离线，请先运行采集端"})
                     return
                 if not paired or not json.loads(device[0]).get("details", {}).get("assist_enabled"):
                     handler.send_json(409, {"error": "请在该电脑的采集端设置中启用网页远程协助"})
+                    return
+                if device_id not in self.heartbeats:
+                    handler.send_json(409, {"error": "采集端尚未连接网页协助通道，请检查地址、端口和配置"})
                     return
                 if any(s["id"] == device_id and s["state"] in ("pending", "active") for s in self.sessions.values()):
                     handler.send_json(409, {"error": "该设备已有远程协助会话"})
@@ -148,6 +195,7 @@ class Assistance:
         with self.lock:
             self.cleanup()
             if path == "/api/assist/agent/poll":
+                self.heartbeats[device_id] = time.monotonic()
                 match = next(((key, value) for key, value in self.sessions.items()
                               if value["id"] == device_id and value["state"] in ("pending", "active")), None)
                 if not match:
@@ -191,6 +239,9 @@ class Assistance:
         handler.send_json(200, {"ok": True})
 
     def post(self, handler, path):
+        if not self.enabled:
+            handler.send_json(403, {"error": "主控端已关闭远程功能"})
+            return
         try:
             if path.startswith("/api/assist/agent/"):
                 self.agent_post(handler, path)
@@ -198,6 +249,15 @@ class Assistance:
                 self.viewer_post(handler, path)
         except (ValueError, TypeError, RecursionError, TimeoutError):
             handler.send_json(400, {"error": "远程协助请求无效"})
+
+
+def wake_packet(mac):
+    if not re.fullmatch(r"[0-9a-fA-F]{2}([:-][0-9a-fA-F]{2}){5}", mac):
+        raise ValueError("无效网卡地址")
+    address = bytes.fromhex(mac.replace(":", "").replace("-", ""))
+    if not any(address) or address[0] & 1:
+        raise ValueError("无效网卡地址")
+    return b"\xff" * 6 + address * 16
 
 
 def validate_input(command):

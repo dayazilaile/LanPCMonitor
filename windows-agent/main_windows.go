@@ -24,6 +24,7 @@ import (
 
 type config struct {
 	AllowAssist bool
+	AllowWake   bool
 	AssistKey   string
 	Server      string
 	Token       string
@@ -254,6 +255,8 @@ func collectAndUpload(ctx context.Context, c config, dataDir string, status func
 		if err == nil {
 			enrich(&record, hardware)
 			record.Details.AssistEnabled = c.AllowAssist
+			record.Details.WakeEnabled = c.AllowWake
+			record.Details.RDP = localRDP()
 			sampler.enrich(record.Details)
 			err = store(queue, record)
 		}

@@ -70,7 +70,7 @@ def settings_directory():
     return base / 'LanPCMonitor'
 
 
-def validate_settings(token, password, port):
+def validate_settings(token, password, port, remote_enabled=True):
     if not token or not token.isascii() or any(ord(char) < 32 or ord(char) == 127 for char in token):
         raise ValueError('请输入上报令牌，使用可显示的英文、数字或 ASCII 符号。')
     if not password:
@@ -81,13 +81,16 @@ def validate_settings(token, password, port):
         raise ValueError('端口须为 1 到 65535 之间的整数。') from None
     if not 1 <= number <= 65535:
         raise ValueError('端口须为 1 到 65535 之间的整数。')
-    return {'token': token, 'password': password, 'port': number}
+    if type(remote_enabled) is not bool:
+        raise ValueError('远程功能开关无效。')
+    return {'token': token, 'password': password, 'port': number, 'remote_enabled': remote_enabled}
 
 
 def save_settings(path, settings):
     credentials = json.dumps({'token': settings['token'], 'password': settings['password']}).encode()
     encrypted = base64.b64encode(crypt_bytes(credentials)).decode('ascii')
-    content = json.dumps({'version': 1, 'port': settings['port'], 'credentials': encrypted}, indent=2)
+    content = json.dumps({'version': 1, 'port': settings['port'], 'credentials': encrypted,
+                          'remote_enabled': settings.get('remote_enabled', True)}, indent=2)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -109,7 +112,7 @@ def load_settings(path):
         raise ValueError('配置文件版本无效。')
     credentials = crypt_bytes(base64.b64decode(data['credentials'], validate=True), decrypt=True)
     secrets_data = json.loads(credentials)
-    return validate_settings(secrets_data['token'], secrets_data['password'], data['port'])
+    return validate_settings(secrets_data['token'], secrets_data['password'], data['port'], data.get('remote_enabled', True))
 
 
 class CollectorWindow:
@@ -132,9 +135,10 @@ class CollectorWindow:
         self.password = tk.StringVar(value=os.getenv('MONITOR_PASSWORD', ''))
         self.port_text = tk.StringVar(value='3000')
         self.visible = tk.BooleanVar(value=False)
+        self.remote_enabled = tk.BooleanVar(value=True)
         self.status = tk.StringVar(value='填写配置后，点击“保存并启动”。')
         root.title(f'LanPCMonitor v{APP_VERSION} · 电脑状态监控')
-        root.minsize(570, 410)
+        root.minsize(570, 445)
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.tray = WindowsTray("LanPCMonitor · 控制端")
         self.root.bind("<Unmap>", self.on_minimize)
@@ -147,6 +151,7 @@ class CollectorWindow:
                 self.token.set(settings['token'])
                 self.password.set(settings['password'])
                 self.port_text.set(str(settings['port']))
+                self.remote_enabled.set(settings['remote_enabled'])
                 self.status.set('已读取保存的配置，点击“保存并启动”即可运行。')
             except (OSError, ValueError, KeyError, TypeError):
                 self.status.set('原配置读取失败，请重新填写。成功保存后会更新配置文件。')
@@ -169,15 +174,17 @@ class CollectorWindow:
         ttk.Label(frame, text='看板密码').grid(row=4, column=0, sticky='w', padx=(0, 16))
         self.password_entry = ttk.Entry(frame, textvariable=self.password, show='*')
         self.password_entry.grid(row=4, column=1, columnspan=2, sticky='ew', pady=7)
-        ttk.Label(frame, text='服务端口').grid(row=5, column=0, sticky='w', padx=(0, 16))
+        ttk.Label(frame, text='看板与网页协助端口').grid(row=5, column=0, sticky='w', padx=(0, 16))
         self.port_entry = ttk.Entry(frame, textvariable=self.port_text, width=10)
         self.port_entry.grid(row=5, column=1, sticky='w', pady=7)
         ttk.Checkbutton(frame, text='显示令牌和密码', variable=self.visible, command=self.show_secrets).grid(
             row=6, column=1, columnspan=2, sticky='w', pady=7)
+        self.remote_checkbox = ttk.Checkbutton(frame, text='允许网页远程协助与局域网唤醒', variable=self.remote_enabled)
+        self.remote_checkbox.grid(row=7, column=1, columnspan=2, sticky='w', pady=7)
         ttk.Label(frame, textvariable=self.status, wraplength=510).grid(
-            row=7, column=0, columnspan=3, sticky='w', pady=(12, 16))
+            row=8, column=0, columnspan=3, sticky='w', pady=(12, 16))
         buttons = ttk.Frame(frame)
-        buttons.grid(row=8, column=0, columnspan=3, sticky='w')
+        buttons.grid(row=9, column=0, columnspan=3, sticky='w')
         self.start_button = ttk.Button(buttons, text='保存并启动', command=self.start)
         self.start_button.pack(side='left', padx=(0, 10))
         self.stop_button = ttk.Button(buttons, text='停止服务', state='disabled', command=self.stop)
@@ -186,8 +193,8 @@ class CollectorWindow:
         self.open_button.pack(side='left')
         ttk.Button(buttons, text='退出控制端', command=self.request_exit).pack(side='left', padx=(10, 0))
         ttk.Label(frame, text='配置保存在当前用户目录。关闭或最小化窗口可收起到托盘，右键托盘图标可退出。',
-                  foreground='#666666', wraplength=510).grid(row=9, column=0, columnspan=3, sticky='w', pady=(18, 0))
-        self.entries = [self.token_entry, self.password_entry, self.port_entry, self.generate_button]
+                  foreground='#666666', wraplength=510).grid(row=10, column=0, columnspan=3, sticky='w', pady=(18, 0))
+        self.entries = [self.token_entry, self.password_entry, self.port_entry, self.generate_button, self.remote_checkbox]
 
     def show_secrets(self):
         mask = '' if self.visible.get() else '*'
@@ -198,7 +205,7 @@ class CollectorWindow:
         if self.process is not None:
             return
         try:
-            settings = validate_settings(self.token.get(), self.password.get(), self.port_text.get())
+            settings = validate_settings(self.token.get(), self.password.get(), self.port_text.get(), self.remote_enabled.get())
             if not (self.asset_dir / 'server.py').is_file() or not (self.asset_dir / 'dashboard.html').is_file():
                 raise ValueError('请把启动脚本放在 server.py 和 dashboard.html 所在的文件夹。')
             self.page = (self.asset_dir / 'dashboard.html').read_bytes()
@@ -216,6 +223,8 @@ class CollectorWindow:
             if FROZEN:
                 command = [str(executable), '--run-server', '--db', str(self.project_dir / 'devices.sqlite3')]
             command.extend(['--host', '0.0.0.0', '--port', str(settings['port'])])
+            if not settings['remote_enabled']:
+                command.append('--disable-remote')
             self.process = subprocess.Popen(
                 command,
                 cwd=self.project_dir, env=environment, stdin=subprocess.DEVNULL,

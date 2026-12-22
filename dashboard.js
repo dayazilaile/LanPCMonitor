@@ -352,6 +352,7 @@ function render() {
         const latest = devices.find(device => device.id === selectedDevice.id);
         const changed = latest && latest.sampled_at !== selectedDevice.sampled_at;
         selectedDevice = latest || selectedDevice;
+        if (byId('remote-dialog').open) renderRemoteStatus(selectedDevice);
         if (byId('device-dialog').open) {
             renderHardware(selectedDevice);
             renderProcesses();
@@ -359,29 +360,86 @@ function render() {
         }
     }
 }
-byId('remote-button').addEventListener('click', () => {
-    const ips = addresses(selectedDevice);
-    byId('remote-address').replaceChildren(...ips.map(ip => {
-        const option = element('option', ip);
-        option.value = ip;
-        return option;
-    }));
-    byId('remote-status').textContent = ips.length ? '该入口使用 Windows 远程桌面，需被控电脑已允许远程登录。' : '该设备尚未上报 IP。';
-    byId('remote-download').disabled = ips.length === 0;
+let remoteEnabled = false;
+let remoteStatusKnown = false;
+
+function renderRemoteStatus(device) {
+    const details = device.details || {};
+    let state = '采集端已连接，可以发起协助。';
+    if (!remoteStatusKnown) state = '正在读取主控远程设置…';
+    else if (!remoteEnabled) state = '请在主控窗口启用网页远程协助与局域网唤醒，再重启收集服务。';
+    else if (!device.online) state = '电脑离线，请确认采集端正在运行。';
+    else if (!details.assist_enabled) state = '请在被控电脑的采集端勾选“启用网页远程协助”。';
+    else if (!device.assist_connected) state = '采集端尚未连接协助通道，请检查采集端的主控地址和端口。';
+    byId('remote-assist-status').textContent = state;
+    byId('assist-button').disabled = !remoteStatusKnown || !remoteEnabled || !device.online ||
+        !details.assist_enabled || !device.assist_connected;
+
+    const rdp = details.rdp;
+    let rdpStatus = '暂无 Windows 远程桌面状态。可在被控电脑的系统设置中检查。';
+    if (rdp && !device.online) rdpStatus = '电脑离线，以下端口来自上次上报。';
+    else if (rdp && !rdp.enabled) rdpStatus = '被控端的 Windows 远程桌面未启用。';
+    else if (rdp?.listening) rdpStatus = '被控端本机可连接端口 ' + rdp.port + '。跨电脑连接仍取决于网络和防火墙。';
+    else if (rdp) rdpStatus = 'Windows 已启用远程桌面，但被控端本机未连通端口 ' + rdp.port + '。';
+    if (!addresses(device).length) rdpStatus += ' 设备尚未上报目标 IP。';
+    byId('remote-status').textContent = rdpStatus;
+    byId('remote-download').disabled = !addresses(device).length;
+
+    byId('remote-wake-panel').hidden = !details.wake_enabled;
+    byId('remote-wake').disabled = !remoteStatusKnown || !remoteEnabled || device.online || !byId('remote-mac').options.length;
+}
+byId('remote-button').addEventListener('click', async () => {
+    const device = selectedDevice;
+    byId('remote-address').replaceChildren(...addresses(device).map(ip => new Option(ip, ip)));
+    byId('remote-port').value = device.details?.rdp?.port ?? 3389;
+    const nics = (device.details?.networks || []).filter(nic => /^(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(nic.mac));
+    byId('remote-mac').replaceChildren(...nics.map(nic => new Option(nic.name + ' · ' + nic.mac, nic.mac)));
+    byId('remote-wake-status').textContent = '';
+    remoteStatusKnown = false;
+    renderRemoteStatus(device);
     byId('remote-dialog').showModal();
+    try {
+        const response = await fetch('/api/assist/token', {signal: AbortSignal.timeout(5000)});
+        if (!response.ok) throw new Error();
+        const token = await response.json();
+        csrf = token.csrf;
+        remoteEnabled = token.enabled;
+        remoteStatusKnown = true;
+        if (selectedDevice?.id === device.id) renderRemoteStatus(selectedDevice);
+    } catch {
+        byId('remote-assist-status').textContent = '无法读取主控远程设置，请关闭后重试。';
+    }
 });
-byId('remote-download').addEventListener('click', () => {
+byId('remote-rdp-form').addEventListener('submit', event => {
+    event.preventDefault();
     const ip = byId('remote-address').value;
-    if (!addresses(selectedDevice).includes(ip) || !/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) return;
-    const content = 'full address:s:' + ip + ':3389\r\nprompt for credentials:i:1\r\nauthentication level:i:2\r\n';
+    const port = byId('remote-port').valueAsNumber;
+    if (!addresses(selectedDevice).includes(ip) || !/^(\d{1,3}\.){3}\d{1,3}$/.test(ip) ||
+        !Number.isInteger(port) || port < 1 || port > 65535) return;
+    const content = 'full address:s:' + ip + ':' + port + '\r\nprompt for credentials:i:1\r\nauthentication level:i:2\r\n';
     const url = URL.createObjectURL(new Blob([content], {type: 'application/x-rdp'}));
     const link = element('a', '');
     link.href = url;
-    link.download = 'LanPCMonitor-' + ip + '.rdp';
+    link.download = 'LanPCMonitor-' + ip + '-' + port + '.rdp';
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
+});
+byId('remote-wake').addEventListener('click', async () => {
+    const device = selectedDevice;
+    const button = byId('remote-wake');
+    button.disabled = true;
+    const status = byId('remote-wake-status');
+    status.textContent = '正在发送唤醒请求…';
+    try {
+        await assistPost('wake', {id: device.id, mac: byId('remote-mac').value});
+        status.textContent = '主控已发送唤醒包。请等待电脑启动和采集端重新上线。';
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        if (selectedDevice?.id === device.id) renderRemoteStatus(selectedDevice);
+    }
 });
 byId('search').addEventListener('input', () => { if (devices) render(); });
 byId('filter').addEventListener('change', () => { if (devices) render(); });

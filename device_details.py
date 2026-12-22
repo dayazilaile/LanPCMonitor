@@ -67,10 +67,15 @@ def read_details(details):
     if not isinstance(details, dict):
         raise ValueError("Invalid device details")
     result = {}
-    if "assist_enabled" in details:
-        if type(details["assist_enabled"]) is not bool:
-            raise ValueError("Invalid assistance capability")
-        result["assist_enabled"] = details["assist_enabled"]
+    for field in ("assist_enabled", "wake_enabled"):
+        if field in details:
+            result[field] = boolean(details[field])
+    if "rdp" in details:
+        rdp = details["rdp"]
+        if not isinstance(rdp, dict) or type(rdp.get("port")) is not int or not 1 <= rdp["port"] <= 65535:
+            raise ValueError("Invalid Windows Remote Desktop port")
+        result["rdp"] = {"enabled": boolean(rdp.get("enabled")), "port": rdp["port"],
+                         "listening": boolean(rdp.get("listening"))}
     for field in TEXT_FIELDS:
         if field in details:
             result[field] = short_text(details[field])

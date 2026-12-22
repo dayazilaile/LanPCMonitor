@@ -70,6 +70,7 @@ type notifyIcon struct {
 }
 type consentRequest struct{ answer chan bool }
 type agentWindow struct {
+	wakeCheckbox                                                                                    uintptr
 	assistCheckbox                                                                                  uintptr
 	consentRequests                                                                                 chan consentRequest
 	remoteStop                                                                                      chan struct{}
@@ -133,7 +134,7 @@ func (a *agentWindow) hide() {
 	}
 }
 func (a *agentWindow) controls(running bool) {
-	for _, control := range []uintptr{a.serverField, a.tokenField, a.nameField, a.saveButton, a.installButton, a.assistCheckbox} {
+	for _, control := range []uintptr{a.serverField, a.tokenField, a.nameField, a.saveButton, a.installButton, a.assistCheckbox, a.wakeCheckbox} {
 		enabled := uintptr(1)
 		if running {
 			enabled = 0
@@ -181,6 +182,8 @@ func (a *agentWindow) save(install bool) {
 	c.Name = windowText(a.nameField)
 	checked, _, _ := user32.NewProc("SendMessageW").Call(a.assistCheckbox, 0xf0, 0, 0)
 	c.AllowAssist = checked == 1
+	wake, _, _ := user32.NewProc("SendMessageW").Call(a.wakeCheckbox, 0xf0, 0, 0)
+	c.AllowWake = wake == 1
 	if c.AllowAssist && c.AssistKey == "" {
 		var key [32]byte
 		if _, err := rand.Read(key[:]); err != nil {
@@ -335,6 +338,8 @@ func windowProcedure(window uintptr, event uint32, wparam, lparam uintptr) uintp
 				app.save(false)
 			case installID:
 				app.save(true)
+			case 105:
+				openRDPSettings(window)
 			case pauseID:
 				if app.cancel != nil {
 					app.cancel()
@@ -458,7 +463,7 @@ func runApplication() error {
 	app = a
 	window, _, err := user32.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(wide("LanPCMonitor · 采集端设置"))), 0x00ca0000,
-		200, 200, 620, 425, 0, 0, instance, 0)
+		200, 200, 620, 485, 0, 0, instance, 0)
 	if window == 0 {
 		return err
 	}
@@ -473,10 +478,16 @@ func runApplication() error {
 	if a.config.AllowAssist {
 		user32.NewProc("SendMessageW").Call(a.assistCheckbox, 0xf1, 1, 0)
 	}
-	a.saveButton = a.child("BUTTON", "保存并采集", 0, 20, 252, 150, 34, saveID)
-	a.installButton = a.child("BUTTON", "安装并登录自启", 0, 180, 252, 200, 34, installID)
-	a.pauseButton = a.child("BUTTON", "暂停 / 修改配置", 0, 390, 252, 190, 34, pauseID)
-	a.statusField = a.child("STATIC", "运行后收起到右下角托盘。右键托盘图标可退出。", 0, 20, 302, 560, 65, 0)
+	a.wakeCheckbox = a.child("BUTTON", "允许主控通过局域网唤醒此电脑", 3, 20, 246, 560, 25, 106)
+	if a.config.AllowWake {
+		user32.NewProc("SendMessageW").Call(a.wakeCheckbox, 0xf1, 1, 0)
+	}
+	a.child("BUTTON", "打开 Windows 远程桌面设置", 0, 20, 280, 260, 32, 105)
+	a.child("STATIC", "网页协助使用主控地址中的端口。", 0, 295, 286, 285, 24, 0)
+	a.saveButton = a.child("BUTTON", "保存并采集", 0, 20, 328, 150, 34, saveID)
+	a.installButton = a.child("BUTTON", "安装并登录自启", 0, 180, 328, 200, 34, installID)
+	a.pauseButton = a.child("BUTTON", "暂停 / 修改配置", 0, 390, 328, 190, 34, pauseID)
+	a.statusField = a.child("STATIC", "运行后收起到右下角托盘。右键托盘图标可退出。", 0, 20, 377, 560, 65, 0)
 	a.controls(false)
 	if *check {
 		if a.serverField == 0 || a.tokenField == 0 || a.nameField == 0 || a.installButton == 0 {

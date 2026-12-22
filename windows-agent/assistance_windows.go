@@ -251,6 +251,7 @@ func runAssistance(ctx context.Context, c config, status func(string), consent f
 	}
 	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	paired := false
+	connected := false
 	session := ""
 	blockedSession := ""
 	allowedSession := ""
@@ -276,6 +277,12 @@ func runAssistance(ctx context.Context, c config, status func(string), consent f
 		var poll remotePoll
 		err := assistRequest(ctx, client, c, "poll", map[string]any{"id": c.ID}, &poll)
 		if err != nil {
+			if connected {
+				status("网页协助通道断开：" + err.Error())
+				connected = false
+			}
+			// Re-register after outages, including a rebuilt collector database.
+			paired = false
 			if session != "" {
 				input.release()
 				session = ""
@@ -287,6 +294,10 @@ func runAssistance(ctx context.Context, c config, status func(string), consent f
 			case <-time.After(2 * time.Second):
 			}
 			continue
+		}
+		if !connected {
+			status("网页协助通道已连接，等待主控请求。")
+			connected = true
 		}
 		if poll.State == "pending" {
 			select {

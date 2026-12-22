@@ -79,6 +79,8 @@ type networkDetails struct {
 	IPv4          []string `json:"ipv4"`
 }
 type deviceDetails struct {
+	WakeEnabled       bool                 `json:"wake_enabled"`
+	RDP               *rdpSettings         `json:"rdp,omitempty"`
 	DiskActive        *float64             `json:"disk_active,omitempty"`
 	DiskReadRate      *float64             `json:"disk_read_rate,omitempty"`
 	DiskWriteRate     *float64             `json:"disk_write_rate,omitempty"`
@@ -177,7 +179,7 @@ func enrich(record *sample, hardware inventory) {
 		Architecture: runtime.GOARCH, CPUModel: hardware.CPUModel, Cores: hardware.Cores, Threads: runtime.NumCPU(),
 		CPUMHz: hardware.CPUMHz, MemoryTotal: memory.TotalPhysical, MemoryUsed: memory.TotalPhysical - memory.AvailablePhysical,
 		Uptime: float64(uptime) / 1000, BootTime: record.SampledAt - float64(uptime)/1000,
-		GPUs: hardware.GPUs, AgentVersion: "0.3.1", Disks: []diskDetails{}, Networks: []networkDetails{},
+		GPUs: hardware.GPUs, AgentVersion: "0.3.2", Disks: []diskDetails{}, Networks: []networkDetails{},
 	}
 	if record.Details.GPUs == nil {
 		record.Details.GPUs = []string{}
